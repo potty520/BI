@@ -45,7 +45,8 @@
         <el-col :span="6">
           <div class="param-demo">
             <div class="param-label">开始日期（日期选择）</div>
-            <el-date-picker v-model="demo.startDate" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" style="width:100%" @change="runQuery" />
+            <el-date-picker v-model="demo.startDate" type="date" value-format="YYYY-MM-DD" placeholder="开始" style="width:48%" @change="runQuery" />
+            <el-date-picker v-model="demo.endDate" type="date" value-format="YYYY-MM-DD" placeholder="结束" style="width:48%;margin-left:4%" @change="runQuery" />
           </div>
         </el-col>
         <el-col :span="6">
@@ -100,13 +101,14 @@ import { api } from '../api'
 const list=ref([]), dialog=ref(false), loading=ref(false)
 const form=ref({type:'select'})
 const regions=['华北','华东','华南','西北','西南']
-const demo=ref({region:'',province:'',startDate:'',products:[]})
+const demo=ref({region:'',province:'',startDate:'',endDate:'',products:[]})
 const provinces=ref([]), result=ref([])
 const builtSql=computed(()=>{
   let sql='SELECT * FROM demo_sales WHERE 1=1 '
   if(demo.value.region) sql+=`AND region = '${demo.value.region}' `
   if(demo.value.province) sql+=`AND province = '${demo.value.province}' `
   if(demo.value.startDate) sql+=`AND order_date >= '${demo.value.startDate}' `
+  if(demo.value.endDate) sql+=`AND order_date <= '${demo.value.endDate}' `
   if(demo.value.products.length) sql+=`AND product IN (${demo.value.products.map(p=>`'${p}'`).join(',')}) `
   return sql
 })
@@ -129,6 +131,7 @@ async function runQuery(){
     if(demo.value.region) params.region=demo.value.region
     if(demo.value.province) params.province=demo.value.province
     if(demo.value.startDate) params.startDate=demo.value.startDate
+    if(demo.value.endDate) params.endDate=demo.value.endDate
     result.value=(await api.queryDataset(1,params)).data
   }catch(e){}finally{loading.value=false}
 }

@@ -13,6 +13,21 @@
       </div>
     </div>
 
+    <div class="page-card feature-board">
+      <div class="page-header">
+        <div>
+          <h3 class="page-title">新功能从这里进</h3>
+          <div class="page-desc">点卡片即可打开对应页面。短信推送没有做。</div>
+        </div>
+      </div>
+      <div class="feature-grid">
+        <button v-for="item in features" :key="item.to" class="feature-card" @click="go(item.to)">
+          <b>{{ item.title }}</b>
+          <span>{{ item.desc }}</span>
+        </button>
+      </div>
+    </div>
+
     <el-row :gutter="16" class="stats">
       <el-col :span="6" v-for="s in stats" :key="s.label">
         <div class="stat-card">
@@ -39,13 +54,22 @@
           <div class="page-header"><div><h3 class="page-title">技术架构</h3><div class="page-desc">前后端分离 · 单Jar可部署</div></div></div>
           <div class="arch">
             <div class="arch-row"><span class="arch-label">前端</span><span>Vue 3 · Vite · Element Plus · ECharts · Pinia</span></div>
-            <div class="arch-row"><span class="arch-label">后端</span><span>Java 8 · Spring Boot 2.7 · MyBatis-Plus · JWT</span></div>
+            <div class="arch-row"><span class="arch-label">后端</span><span>JDK 17 · Spring Boot 3.5 · MyBatis-Plus · JWT</span></div>
             <div class="arch-row"><span class="arch-label">存储</span><span>H2 内嵌库（演示）· 可扩展 MySQL/Oracle/达梦/金仓/GaussDB</span></div>
             <div class="arch-row"><span class="arch-label">核心引擎</span><span>单元格扩展引擎（父格/扩展方向）· 公式引擎 · SQL安全替换器</span></div>
             <div class="arch-row"><span class="arch-label">部署</span><span>前后端打包单 Jar，一条命令启动</span></div>
           </div>
           <div class="section-title">演示数据</div>
-          <div class="hint">内置 demo_sales 销售明细 64 行，覆盖 5 大区、多省份、4 类产品的 12 个月数据，供设计器、图表、自助分析统一使用。</div>
+          <div class="hint">内置 demo_sales 销售明细，覆盖 5 大区，供设计器、图表、自助分析统一使用。</div>
+        </div>
+        <div class="page-card" style="margin-top:16px">
+          <div class="page-header"><div><h3 class="page-title">公告 / 待办 / 收藏</h3></div></div>
+          <div v-for="n in notices" :key="n.id" class="hint"><b>{{ n.title }}</b> {{ n.content }}</div>
+          <div v-for="t in todos" :key="'t'+t.id" class="hint">待办：{{ t.title }}（{{ t.status }}）
+            <el-button v-if="t.status!=='done'" link type="primary" @click="finish(t)">完成</el-button>
+          </div>
+          <div v-for="f in favorites" :key="'f'+f.id" class="hint">收藏：{{ f.name }}</div>
+          <el-button size="small" @click="addTodo">记一条待办</el-button>
         </div>
       </el-col>
     </el-row>
@@ -54,8 +78,23 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { Coin, Files, Grid, TrendCharts, Setting } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
+
+const router = useRouter()
+const features = [
+  { title: '报表 Word 导出', desc: '报表管理里每行有「导出 Word」「收藏」', to: '/reports' },
+  { title: '设计器增强', desc: '合并、格式刷、条件格式、导入 Excel、条码和子报表', to: '/designer' },
+  { title: '驾驶舱', desc: '中国省级地图、大区筛选、点击省份下钻', to: '/dashboard' },
+  { title: '填报审批', desc: '暂存草稿、导入 Excel、通过或驳回', to: '/form' },
+  { title: '自助建模', desc: '关联、合并、透视、计算列', to: '/analysis' },
+  { title: '抽取 / 直连', desc: '数据集操作列可把查询结果抽成快照', to: '/dataset' },
+  { title: '调度 FTP / 套打', desc: '新建任务时可选 FTP 推送、定时套打、跳过周末', to: '/admin/schedule' },
+  { title: '公式与插件', desc: 'SUMIF、COUNTIF、日期函数，以及 GROWTH 插件', to: '/designer' }
+]
+function go(path) { router.push(path) }
 
 const modules = [
   { name:'数据源', type:'primary' }, { name:'数据集', type:'success' },
@@ -71,6 +110,23 @@ const stats = ref([
   { label:'可视化图表', value:'-', color:'#ea580c', icon:TrendCharts }
 ])
 
+const notices=ref([]), todos=ref([]), favorites=ref([])
+async function loadPortal(){
+  try {
+    notices.value=(await api.notices()).data||[]
+    todos.value=(await api.todos()).data||[]
+    favorites.value=(await api.favorites()).data||[]
+  } catch (e) {}
+}
+async function finish(t){ await api.doneTodo(t.id); await loadPortal() }
+async function addTodo(){
+  const { value } = await ElMessageBox.prompt('待办内容','新建待办')
+  if(!value) return
+  await api.saveTodo({title:value})
+  ElMessage.success('已添加')
+  loadPortal()
+}
+
 onMounted(async () => {
   try {
     const [reports, datasets, sources, charts] = await Promise.all([
@@ -81,10 +137,22 @@ onMounted(async () => {
     stats.value[2].value = sources.data.length
     stats.value[3].value = charts.data.length
   } catch (e) {}
+  loadPortal()
 })
 </script>
 
 <style scoped>
+.feature-board { margin-top: 16px; }
+.feature-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.feature-card {
+  text-align: left; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px;
+  padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+}
+.feature-card b { color: #1e293b; font-size: 14px; }
+.feature-card span { color: #64748b; font-size: 12px; line-height: 1.45; }
+.feature-card:hover { border-color: #6366f1; background: #eef2ff; }
+@media (max-width: 1100px) { .feature-grid { grid-template-columns: 1fr 1fr; } }
+
 .hero {
   background: linear-gradient(120deg, #1e1b4b 0%, #312e81 55%, #4c1d95 100%);
   border-radius: 16px; padding: 28px 32px; color: #fff;

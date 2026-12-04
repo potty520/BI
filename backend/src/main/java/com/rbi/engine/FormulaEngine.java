@@ -16,6 +16,10 @@ import java.util.regex.Pattern;
  */
 public class FormulaEngine {
 
+    /** 自定义函数：名称 -> 公式模板，$1 $2 为参数。由插件接口注册。 */
+    public static final java.util.concurrent.ConcurrentHashMap<String, String> PLUGINS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
+
     /** 求值上下文：单元格值映射 + 当前分组明细数据 */
     public static class Context {
         public Map<String, Object> cellValues = new HashMap<>();
@@ -28,7 +32,20 @@ public class FormulaEngine {
     /** 对外入口：求值公式，返回 Object */
     public static Object eval(String expr, Context ctx) {
         if (expr == null || expr.trim().isEmpty()) return "";
-        return new Parser(expr.trim(), ctx).parseExpression();
+        int depth = DEPTH.get();
+        if (depth > 8) return "";
+        DEPTH.set(depth + 1);
+        try {
+            return new Parser(expr.trim(), ctx).parseExpression();
+        } finally {
+            if (depth == 0) DEPTH.remove();
+            else DEPTH.set(depth);
+        }
+    }
+
+    private static String formulaLiteral(Object v) {
+        if (v instanceof Number || v instanceof Boolean) return str(v);
+        return "\"" + str(v).replace("\"", "") + "\"";
     }
 
     /** 按格式串格式化结果 */
@@ -167,10 +184,140 @@ public class FormulaEngine {
                     return args.isEmpty()?0:(double)Math.round(num(args.get(0)));
                 case "ABS": return args.isEmpty()?0:Math.abs(num(args.get(0)));
                 case "LEN": return args.isEmpty()?0:str(args.get(0)).length();
+                case "INT": return args.isEmpty()?0:(long) num(args.get(0));
+                case "MOD": return args.size()<2?0:num(args.get(0)) % num(args.get(1));
+                case "AND": {
+                    for (Object a : args) if (!toBool(a)) return false;
+                    return true;
+                }
+                case "OR": {
+                    for (Object a : args) if (toBool(a)) return true;
+                    return false;
+                }
+                case "NOT": return args.isEmpty() || !toBool(args.get(0));
+                case "IFNULL": case "NVL": case "IFERROR":
+                    return args.isEmpty() || args.get(0) == null || str(args.get(0)).isEmpty()
+                            ? (args.size()>1?args.get(1):"") : args.get(0);
+                case "IFS":
+                    for (int i = 0; i + 1 < args.size(); i += 2) {
+                        if (toBool(args.get(i))) return args.get(i + 1);
+                    }
+                    return args.size() % 2 == 1 ? args.get(args.size() - 1) : "";
+                case "LEFT": return slice(args, true);
+                case "RIGHT": return slice(args, false);
+                case "MID": {
+                    String s = args.isEmpty() ? "" : str(args.get(0));
+                    int start = args.size()>1 ? (int) num(args.get(1)) - 1 : 0;
+                    int len = args.size()>2 ? (int) num(args.get(2)) : s.length();
+                    if (start < 0) start = 0;
+                    if (start >= s.length()) return "";
+                    return s.substring(start, Math.min(s.length(), start + Math.max(len, 0)));
+                }
+                case "TRIM": return args.isEmpty()?"":str(args.get(0)).trim();
+                case "UPPER": return args.isEmpty()?"":str(args.get(0)).toUpperCase();
+                case "LOWER": return args.isEmpty()?"":str(args.get(0)).toLowerCase();
+                case "SUBSTITUTE":
+                    if (args.size()<3) return args.isEmpty()?"":str(args.get(0));
+                    return str(args.get(0)).replace(str(args.get(1)), str(args.get(2)));
+                case "TODAY": return new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date());
+                case "NOW": return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
+                case "YEAR": return datePart(args, java.util.Calendar.YEAR);
+                case "MONTH": return datePart(args, java.util.Calendar.MONTH) + 1;
+                case "DAY": return datePart(args, java.util.Calendar.DAY_OF_MONTH);
+                case "DATEDIF": return dateDiff(args);
+                case "SUMIF": return conditionalAgg(args, true);
+                case "COUNTIF": return conditionalAgg(args, false);
+                case "RANK": return rank(args);
                 default:
-                    // 未知函数：返回第一个参数
-                    return args.isEmpty()? "":args.get(0);
+                    String plugin = PLUGINS.get(fn);
+                    if (plugin != null) {
+                        String expr = plugin;
+                        for (int i = 0; i < args.size(); i++) expr = expr.replace("$" + (i + 1), formulaLiteral(args.get(i)));
+                        return FormulaEngine.eval(expr, ctx);
+                    }
+                    return args.isEmpty() ? "" : args.get(0);
             }
+        }
+
+        private String slice(List<Object> args, boolean left) {
+            String s = args.isEmpty() ? "" : str(args.get(0));
+            int n = args.size()>1 ? (int) num(args.get(1)) : 1;
+            if (n <= 0 || s.isEmpty()) return "";
+            if (n >= s.length()) return s;
+            return left ? s.substring(0, n) : s.substring(s.length() - n);
+        }
+
+        private int datePart(List<Object> args, int field) {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTime(parseDate(args.isEmpty() ? null : args.get(0)));
+            return cal.get(field);
+        }
+
+        private long dateDiff(List<Object> args) {
+            if (args.size() < 2) return 0;
+            long a = parseDate(args.get(0)).getTime();
+            long b = parseDate(args.get(1)).getTime();
+            String unit = args.size()>2 ? str(args.get(2)).toLowerCase() : "d";
+            long days = Math.round((b - a) / 86400000.0);
+            if ("m".equals(unit)) return Math.round(days / 30.0);
+            if ("y".equals(unit)) return Math.round(days / 365.0);
+            return days;
+        }
+
+        private java.util.Date parseDate(Object raw) {
+            if (raw instanceof java.util.Date) return (java.util.Date) raw;
+            String s = raw == null ? "" : str(raw).trim();
+            if (s.length() >= 10) s = s.substring(0, 10);
+            try { return new java.text.SimpleDateFormat("yyyy-MM-dd").parse(s); }
+            catch (Exception e) { return new java.util.Date(); }
+        }
+
+        /** SUMIF(字段, 条件) 或 SUMIF(条件字段, 条件, 求和字段)；COUNTIF 只计数。 */
+        private Object conditionalAgg(List<Object> args, boolean sum) {
+            if (args.isEmpty()) return 0;
+            String criteriaField;
+            String criteria;
+            String valueField;
+            if (args.size() >= 3) {
+                criteriaField = str(args.get(0));
+                criteria = str(args.get(1));
+                valueField = str(args.get(2));
+            } else {
+                criteriaField = str(args.get(0));
+                criteria = args.size()>1 ? str(args.get(1)) : "";
+                valueField = criteriaField;
+            }
+            double total = 0;
+            int count = 0;
+            for (Map<String, Object> row : ctx.rows) {
+                if (!matchCriteria(row.get(criteriaField), criteria)) continue;
+                count++;
+                total += num(row.get(valueField));
+            }
+            return sum ? total : count;
+        }
+
+        private boolean matchCriteria(Object value, String criteria) {
+            String c = criteria == null ? "" : criteria.trim();
+            if (c.startsWith(">=")) return num(value) >= num(c.substring(2));
+            if (c.startsWith("<=")) return num(value) <= num(c.substring(2));
+            if (c.startsWith("<>") || c.startsWith("!=")) return !str(value).equals(c.substring(2).trim());
+            if (c.startsWith(">")) return num(value) > num(c.substring(1));
+            if (c.startsWith("<")) return num(value) < num(c.substring(1));
+            if (c.startsWith("=")) c = c.substring(1);
+            return str(value).equals(c);
+        }
+
+        private int rank(List<Object> args) {
+            if (args.isEmpty()) return 0;
+            double target = num(args.get(0));
+            String field = args.size()>1 ? str(args.get(1)) : "";
+            int better = 0;
+            for (Map<String, Object> row : ctx.rows) {
+                double v = field.isEmpty() ? num(row.values().stream().findFirst().orElse(0)) : num(row.get(field));
+                if (v > target) better++;
+            }
+            return better + 1;
         }
 
         private enum Agg { SUM, AVG, COUNT, MAX, MIN }
@@ -228,6 +375,11 @@ public class FormulaEngine {
     }
 
     private static double num(Object o) {
+        if (o instanceof Collection) {
+            double s = 0;
+            for (Object x : (Collection<?>) o) s += num(x);
+            return s;
+        }
         if (o instanceof Number) return ((Number)o).doubleValue();
         if (o instanceof Boolean) return ((Boolean)o)?1:0;
         if (o == null) return 0;

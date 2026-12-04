@@ -17,8 +17,12 @@
           <el-button :disabled="!canRedo" @click="redo" title="重做"><el-icon><RefreshRight /></el-icon></el-button>
         </el-button-group>
         <el-button-group>
-          <el-button @click="mergeCells" title="合并单元格"><el-icon><Link /></el-icon>合并</el-button>
+          <el-button @click="mergeCells" title="按住 Shift 再点单元格，圈定区域后合并"><el-icon><Link /></el-icon>合并</el-button>
           <el-button @click="unmergeCells" title="取消合并"><el-icon><Refresh /></el-icon>拆分</el-button>
+          <el-button @click="copyStyle">格式刷</el-button>
+          <el-button @click="addRule">条件格式</el-button>
+          <el-button @click="pickImport">导入 Excel</el-button>
+          <input ref="importFile" type="file" accept=".xlsx" hidden @change="onImport" />
         </el-button-group>
       </div>
       <div class="tool-right">
@@ -83,7 +87,7 @@
                     :class="['grid-cell',{selected:isSelected(r,c),covered:isCovered(r,c)}]"
                     :style="cellStyle(r,c)"
                     :colspan="spanOf(r,c,'col')" :rowspan="spanOf(r,c,'row')"
-                    @mousedown="selectCell(r,c)" @dblclick="onDblClick(r,c)"
+                    @mousedown="selectCell(r,c,$event)" @dblclick="onDblClick(r,c)"
                     @dragover.prevent @drop.prevent="onDrop($event,r,c)">
                   <span v-if="!isCovered(r,c)" :class="cellClass(r,c)">{{ cellDisplay(r,c) }}</span>
                 </td>
@@ -119,6 +123,7 @@
               <el-form-item label="类型">
                 <el-select v-model="selectedCell.type" @change="markChange">
                   <el-option label="文本" value="text" /><el-option label="数据集字段" value="dataset" /><el-option label="公式" value="formula" />
+                  <el-option label="条码/二维码" value="barcode" /><el-option label="图片" value="image" /><el-option label="子报表" value="subreport" />
                 </el-select>
               </el-form-item>
               <el-form-item label="绑定字段" v-if="selectedCell.type==='dataset'">
@@ -138,8 +143,24 @@
                   <el-option v-for="p in parentCandidates" :key="p" :label="p" :value="p" />
                 </el-select>
               </el-form-item>
+              <el-form-item label="单元格数据集" v-if="selectedCell.type==='dataset'">
+                <el-select v-model="selectedCell.datasetId" clearable placeholder="跟随报表" style="width:100%" @change="markChange">
+                  <el-option v-for="d in datasets" :key="d.id" :label="d.name" :value="d.id" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="过滤值" v-if="selectedCell.type==='dataset'">
+                <el-input v-model="style.filter" @change="markChange" placeholder="只保留等于该值的行" />
+              </el-form-item>
+              <el-form-item label="排序" v-if="selectedCell.type==='dataset'">
+                <el-select v-model="style.sort" clearable @change="markChange" style="width:100%">
+                  <el-option label="升序" value="asc" /><el-option label="降序" value="desc" />
+                </el-select>
+              </el-form-item>
               <el-form-item label="公式内容" v-if="selectedCell.type==='formula'">
-                <el-input v-model="selectedCell.value" @change="markChange" placeholder="SUM(amount)" />
+                <el-input v-model="selectedCell.value" @change="markChange" placeholder='SUM(amount) 或 SUMIF("region","华北","amount")' />
+              </el-form-item>
+              <el-form-item label="内容" v-if="selectedCell.type==='barcode'||selectedCell.type==='image'||selectedCell.type==='subreport'">
+                <el-input v-model="selectedCell.value" @change="markChange" :placeholder="selectedCell.type==='subreport'?'子报表 ID':'文本或图片地址'" />
               </el-form-item>
               <el-form-item label="显示格式"><el-input v-model="numberFormat" @change="setFormat" placeholder="#,##0.00" /></el-form-item>
               <el-divider content-position="left">样式</el-divider>
@@ -152,6 +173,11 @@
               </el-form-item>
               <el-form-item label="背景色"><el-color-picker v-model="style.bg" @change="markChange" /></el-form-item>
               <el-form-item label="文字色"><el-color-picker v-model="style.color" @change="markChange" /></el-form-item>
+              <el-divider content-position="left">页面</el-divider>
+              <el-form-item label="上边距"><el-input-number v-model="page.marginTop" :min="12" :max="120" /></el-form-item>
+              <el-form-item label="左边距"><el-input-number v-model="page.marginLeft" :min="12" :max="120" /></el-form-item>
+              <el-form-item label="冻结行"><el-input-number v-model="page.freezeRows" :min="0" :max="8" /></el-form-item>
+              <el-form-item label="工作表"><el-input v-model="sheetName" @change="rememberSheet" /></el-form-item>
             </el-form>
             <div class="expert-tip">
               <b>扩展机制（核心）</b>
@@ -212,9 +238,14 @@ const style = ref({bold:false,fontSize:12,align:'left',bg:'#ffffff',color:'#1e29
 const numberFormat = ref('')
 watch(selectedRef, () => {
   const s = selectedCell.value?.style || {}
-  style.value = {bold:!!s.bold,fontSize:s.fontSize||12,align:s.align||'left',bg:s.bg||'#ffffff',color:s.color||'#1e293b'}
+  style.value = {bold:!!s.bold,fontSize:s.fontSize||12,align:s.align||'left',bg:s.bg||'#ffffff',color:s.color||'#1e293b',filter:s.filter||'',sort:s.sort||''}
   numberFormat.value = s.format || ''
 }, {immediate:true})
+watch(style, (s) => {
+  const cell = selectedCell.value
+  if (!cell) return
+  cell.style = { ...(cell.style || {}), ...s }
+}, { deep: true })
 
 const history = ref([]), hIdx = ref(-1)
 const canUndo = computed(()=> hIdx.value>0)
@@ -239,8 +270,17 @@ const parentCandidates = computed(()=> Object.values(cells.value).filter(c=>c.ty
 const funcs = [
   {n:'SUM',t:'SUM(amount)',d:'求和'},{n:'AVG',t:'AVG(amount)',d:'平均'},
   {n:'COUNT',t:'COUNT(amount)',d:'计数'},{n:'IF',t:'IF(A1>100,"高","低")',d:'条件判断'},
-  {n:'CONCAT',t:'CONCAT(A1,"-",B1)',d:'拼接'},{n:'ROUND',t:'ROUND(AVG(amount),2)',d:'四舍五入'}
+  {n:'SUMIF',t:'SUMIF("region","华北","amount")',d:'条件求和'},{n:'COUNTIF',t:'COUNTIF("region","华北")',d:'条件计数'},
+  {n:'CONCAT',t:'CONCAT(A1,"-",B1)',d:'拼接'},{n:'ROUND',t:'ROUND(AVG(amount),2)',d:'四舍五入'},
+  {n:'LEFT',t:'LEFT(A1,2)',d:'左截取'},{n:'TODAY',t:'TODAY()',d:'今天'},{n:'GROWTH',t:'GROWTH(20,10)',d:'插件示例'}
 ]
+const page = ref({ marginTop: 36, marginLeft: 36, freezeRows: 1, headerRows: 2, pageSize: 20, footerText: '' })
+const sheetName = ref('Sheet1')
+const sheets = ref([])
+const painter = ref(null)
+const importFile = ref(null)
+const anchor = ref({ r: 1, c: 1 })
+const rangeEnd = ref({ r: 1, c: 1 })
 
 const mode = ref('design')
 const modeLabel = computed(()=>({design:'设计',page:'分页预览',fill:'填报预览',analysis:'分析预览'}[mode.value]))
@@ -248,7 +288,11 @@ const previewMatrix = ref([]), previewing = ref(false), previewCols = ref(1)
 const showSql = ref(false)
 const saving = ref(false), versionDialog = ref(false), versions = ref([])
 
-function isSelected(r,c){ return selected.value.r===r && selected.value.c===c }
+function isSelected(r,c){
+  const r1=Math.min(anchor.value.r, rangeEnd.value.r), r2=Math.max(anchor.value.r, rangeEnd.value.r)
+  const c1=Math.min(anchor.value.c, rangeEnd.value.c), c2=Math.max(anchor.value.c, rangeEnd.value.c)
+  return r>=r1 && r<=r2 && c>=c1 && c<=c2
+}
 function spanOf(r,c,dir){
   const cell=getCell(r,c)
   if(!cell) return 1
@@ -278,11 +322,17 @@ function cellStyle(r,c){
   const s=getCell(r,c)?.style||{}
   return {fontSize:(s.fontSize||12)+'px',fontWeight:s.bold?'bold':'normal',textAlign:s.align||'left',background:s.bg||'#fff',color:s.color||'#1e293b'}
 }
-function selectCell(r,c){
+function selectCell(r,c,e){
   if(isCovered(r,c)) return
   ensureCell(r,c)
-  selected.value={r,c}
-  snapshot()
+  if(e && e.shiftKey){ rangeEnd.value={r,c} }
+  else { anchor.value={r,c}; rangeEnd.value={r,c}; selected.value={r,c} }
+  if(painter.value && !(e && e.shiftKey)){
+    const cell=ensureCell(r,c)
+    cell.style={...(cell.style||{}), ...painter.value}
+    painter.value=null
+    ElMessage.success('已套用格式')
+  }
 }
 function onDblClick(r,c){
   const cell=ensureCell(r,c)
@@ -311,8 +361,45 @@ function setFormat(){
   if(selectedCell.value){ selectedCell.value.style=selectedCell.value.style||{}; selectedCell.value.style.format=numberFormat.value; snapshot() }
 }
 function mergeCells(){
-  const cell=ensureCell(selected.value.r,selected.value.c)
-  cell.colspan=2; cell.rowspan=1; snapshot(); ElMessage.success('已横向合并 2 格')
+  const r1=Math.min(anchor.value.r, rangeEnd.value.r), r2=Math.max(anchor.value.r, rangeEnd.value.r)
+  const c1=Math.min(anchor.value.c, rangeEnd.value.c), c2=Math.max(anchor.value.c, rangeEnd.value.c)
+  const cell=ensureCell(r1,c1)
+  cell.colspan=Math.max(1, c2-c1+1); cell.rowspan=Math.max(1, r2-r1+1)
+  snapshot(); ElMessage.success(`已合并 ${cell.rowspan} 行 × ${cell.colspan} 列`)
+}
+function copyStyle(){
+  if(!selectedCell.value) return
+  painter.value=JSON.parse(JSON.stringify(selectedCell.value.style||{}))
+  ElMessage.success('已复制样式，点另一个单元格套用')
+}
+function addRule(){
+  if(!selectedCell.value) return
+  selectedCell.value.style=selectedCell.value.style||{}
+  selectedCell.value.style.rules=selectedCell.value.style.rules||[]
+  selectedCell.value.style.rules.push({op:'>', value:'15000', bg:'#FFF2CC'})
+  snapshot(); ElMessage.success('已加条件格式：大于 15000 标黄')
+}
+function pickImport(){ importFile.value && importFile.value.click() }
+async function onImport(e){
+  const file=e.target.files && e.target.files[0]
+  e.target.value=''
+  if(!file) return
+  const res=await api.importLayout(file)
+  const layout=res.data||{}
+  cells.value={}
+  for(const c of (layout.cells||[])){
+    const m=String(c.ref||'').match(/^([A-Z]+)(\d+)$/)
+    if(!m) continue
+    let col=0; for(const ch of m[1]) col=col*26+(ch.charCodeAt(0)-64)
+    cells.value[key(Number(m[2]),col)]={...c, style:c.style||{}}
+  }
+  snapshot(); ElMessage.success('已导入 Excel 模板')
+}
+function rememberSheet(){
+  const snap=JSON.parse(JSON.stringify(cells.value))
+  const idx=sheets.value.findIndex(s=>s.name===sheetName.value)
+  if(idx<0) sheets.value.push({name:sheetName.value, cells:snap})
+  else sheets.value[idx].cells=snap
 }
 function unmergeCells(){
   const cell=ensureCell(selected.value.r,selected.value.c)
@@ -354,6 +441,11 @@ async function loadReport(id){
   reportName.value=r.name; datasetId.value=r.datasetId
   await loadFields()
   const layout=JSON.parse(r.layoutJson||'{"cells":[]}')
+  page.value.marginTop=layout.marginTop||36
+  page.value.marginLeft=layout.marginLeft||36
+  page.value.freezeRows=layout.freezeRows||0
+  sheets.value=Array.isArray(layout.sheets)?layout.sheets:[]
+  sheetName.value=sheets.value[0]?.name||'Sheet1'
   // 按 ref 重建单元格映射
   cells.value={}
   for(const c of (layout.cells||[])){
@@ -363,9 +455,10 @@ async function loadReport(id){
   snapshot()
 }
 function layoutPayload(){
+  rememberSheet()
   const list=[]
   for(const k in cells.value){ const c={...cells.value[k]}; list.push(c) }
-  return {cols:cols.value,rows:rows.value,cells:list}
+  return {cols:cols.value,rows:rows.value,cells:list,sheets:sheets.value,...page.value}
 }
 async function saveReport(){
   if(!reportName.value.trim()){ ElMessage.warning('请输入报表名称'); return }

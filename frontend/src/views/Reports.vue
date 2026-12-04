@@ -14,11 +14,13 @@
       <el-table-column prop="datasetId" label="数据集ID" width="100"/>
       <el-table-column label="当前版本" width="100"><template #default="{row}"><el-tag effect="plain">v{{ row.currentVersion }}</el-tag></template></el-table-column>
       <el-table-column prop="updateTime" label="更新时间" width="180"/>
-      <el-table-column label="操作" width="330" fixed="right">
+      <el-table-column label="操作" width="430" fixed="right">
         <template #default="{row}">
           <el-button link type="success" @click="preview(row)">渲染预览</el-button>
           <el-button link type="warning" @click="exportXlsx(row)">导出 Excel</el-button>
           <el-button link type="warning" @click="exportPdf(row)">导出 PDF</el-button>
+          <el-button link type="warning" @click="exportDocx(row)">导出 Word</el-button>
+          <el-button link @click="favorite(row)">收藏</el-button>
           <el-button link type="primary" @click="edit(row)">设计</el-button>
           <el-button link type="danger" @click="del(row)">删除</el-button>
         </template>
@@ -68,6 +70,17 @@ async function exportPdf(row){
     downloadBlob(res.data, `report-${row.id}.pdf`)
     ElMessage.success('导出成功')
   } catch (e) { /* 拦截器已提示 */ }
+}
+async function exportDocx(row){
+  try {
+    const res = await api.exportReportDocx(row.id, {})
+    downloadBlob(res.data, `report-${row.id}.docx`)
+    ElMessage.success('已导出 Word')
+  } catch (e) {}
+}
+async function favorite(row){
+  await api.saveFavorite({ resourceType:'report', resourceId:row.id, name:row.name })
+  ElMessage.success('已加入收藏')
 }
 function cellStyle(c){ if(!c)return{}; const s=c.style||{}; return {background:s.bg&&s.bg!=='#ffffff'?s.bg:'#fff',fontWeight:s.bold?'bold':'normal',textAlign:s.align||'left',color:s.color||'#1e293b',fontSize:(s.fontSize||12)+'px'} }
 onMounted(load)

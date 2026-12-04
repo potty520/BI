@@ -217,6 +217,11 @@ function onUserCmd(cmd) {
 .collapse-btn { color: var(--ink-500); }
 .user-chip { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--ink-700); font-size: 13px; }
 .user-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 768px) {
+  .aside { display: none; }
+  .header { padding: 0 10px; }
+  .page-card, .content { padding: 10px; }
+}
 .avatar { background: linear-gradient(135deg, #6366f1, #8b5cf6) !important; font-weight: 600; }
 .content { padding: 18px; overflow: auto; }
 </style>

@@ -49,6 +49,18 @@ public class AnalysisService {
         Dataset ds = datasetMapper.selectById(datasetId);
         if (ds == null) throw new BizException("数据集不存在");
         Map<String, Object> cfg = config == null ? new HashMap<>() : config;
+        String op = String.valueOf(cfg.getOrDefault("op", "")).toLowerCase(Locale.ROOT);
+        if ("join".equals(op) || "union".equals(op) || "pivot".equals(op) || "calc".equals(op)) {
+            Map<String, Object> modelCfg = new LinkedHashMap<>(cfg);
+            modelCfg.putIfAbsent("leftId", datasetId);
+            List<Map<String, Object>> rows = datasetQuery.model(modelCfg);
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("rows", rows);
+            resp.put("columns", rows.isEmpty() ? new ArrayList<>() : new ArrayList<>(rows.get(0).keySet()));
+            resp.put("engine", "model");
+            resp.put("total", rows.size());
+            return resp;
+        }
 
         // 列级权限：被隐藏的列不允许参与分组/聚合（否则等于绕过列权限推断出原值）
         java.util.Set<String> hidden = columnPolicyService.hiddenColumns(datasetId);

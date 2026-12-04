@@ -30,10 +30,26 @@
           </el-table>
           <div class="toolbar" style="margin-top:14px">
             <el-button @click="addRow"><el-icon><Plus /></el-icon>添加一行</el-button>
-            <el-button @click="saveDraft"><el-icon><FolderChecked /></el-icon>暂存本地</el-button>
+            <el-button @click="saveDraft"><el-icon><FolderChecked /></el-icon>暂存草稿</el-button>
+            <el-button @click="pickExcel">导入 Excel</el-button>
+            <input ref="excelFile" type="file" accept=".xlsx" hidden @change="onImport" />
             <el-button type="primary" @click="submit" :loading="submitting"><el-icon><Upload /></el-icon>提交入库</el-button>
             <span class="hint">已录入 {{ records.length }} 行</span>
           </div>
+        </el-tab-pane>
+        <el-tab-pane label="审批" name="flow">
+          <el-table :data="entries" border size="small">
+            <el-table-column prop="id" label="单号" width="80"/>
+            <el-table-column prop="status" label="状态" width="110"/>
+            <el-table-column prop="submitter" label="提交人" width="120"/>
+            <el-table-column prop="remark" label="备注" min-width="160"/>
+            <el-table-column label="操作" width="160">
+              <template #default="{row}">
+                <el-button link type="success" @click="review(row,'approved')">通过</el-button>
+                <el-button link type="danger" @click="review(row,'rejected')">驳回</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </el-tab-pane>
         <el-tab-pane label="已入库数据" name="data">
           <el-table :data="tableData.slice(0,100)" border size="small" max-height="560">
@@ -53,9 +69,29 @@ import { Plus, Refresh, FolderChecked, Upload } from '@element-plus/icons-vue'
 import { api } from '../api'
 
 const formId=ref(1), tab=ref('fill'), submitting=ref(false)
-const fields=ref([]), records=ref([{}]), tableData=ref([]), tableCols=ref([])
+const fields=ref([]), records=ref([{}]), tableData=ref([]), tableCols=ref([]), entries=ref([])
+const excelFile=ref(null)
 function addRow(){ records.value.push({}) }
-function saveDraft(){ localStorage.setItem('rbi_form_draft',JSON.stringify(records.value)); ElMessage.success('已暂存到浏览器本地') }
+function pickExcel(){ excelFile.value && excelFile.value.click() }
+async function saveDraft(){
+  await api.saveFormEntry(formId.value,{status:'draft',payload:JSON.stringify(records.value),remark:'草稿'})
+  ElMessage.success('草稿已保存')
+  loadEntries()
+}
+async function onImport(e){
+  const file=e.target.files && e.target.files[0]
+  e.target.value=''
+  if(!file) return
+  const res=await api.importForm(formId.value, file)
+  ElMessage.success(res.data.message || '已导入')
+  loadTableData(); loadEntries()
+}
+async function review(row, status){
+  await api.reviewFormEntry(row.id,{status,remark:status==='approved'?'通过':'驳回'})
+  ElMessage.success(status==='approved'?'已通过':'已驳回')
+  loadEntries()
+}
+async function loadEntries(){ entries.value=(await api.formEntries(formId.value)).data || [] }
 async function loadForm(){
   const res=await api.form(formId.value)
   fields.value=JSON.parse(res.data.fieldsJson||'[]')
@@ -69,7 +105,8 @@ async function submit(){
     ElMessage.success(res.data.message)
     localStorage.removeItem('rbi_form_draft')
     records.value=[{}]
-    loadTableData()
+    await api.saveFormEntry(formId.value,{status:'submitted',payload:'[]',remark:'页面提交'})
+    loadTableData(); loadEntries()
   }catch(e){}finally{submitting.value=false}
 }
 async function loadTableData(){
@@ -77,5 +114,5 @@ async function loadTableData(){
   tableData.value=res.data.rows
   tableCols.value=res.data.rows.length?Object.keys(res.data.rows[0]):[]
 }
-onMounted(()=>{ loadForm(); })
+onMounted(()=>{ loadForm(); loadEntries() })
 </script>

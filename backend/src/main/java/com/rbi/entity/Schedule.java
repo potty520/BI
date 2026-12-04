@@ -27,4 +27,11 @@ public class Schedule {
     private Integer maxRetries;
     /** 最近一次错误摘要 */
     private String lastError;
+    /** always / skip-weekend */
+    private String conditionExpr;
+    private String ftpHost;
+    private Integer ftpPort;
+    private String ftpUser;
+    private String ftpPassword;
+    private String ftpPath;
 }

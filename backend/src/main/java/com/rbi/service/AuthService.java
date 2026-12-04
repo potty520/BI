@@ -14,15 +14,15 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.PostConstruct;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -82,6 +82,14 @@ public class AuthService {
     @Value("${jwt.issuer:rbi-platform}")
     private String issuer;
 
+    /** 仅 dev profile 允许仓库内置密钥；生产必须用 RBI_JWT_SECRET 覆盖 */
+    @Value("${rbi.security.allow-dev-secret:false}")
+    private boolean allowDevSecret;
+
+    /** 为 true 时才采信 X-Forwarded-For，避免审计 IP 被调用方伪造 */
+    @Value("${rbi.security.trust-proxy:false}")
+    private boolean trustProxy;
+
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
 
@@ -90,8 +98,13 @@ public class AuthService {
         if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
             throw new IllegalStateException("jwt.secret 长度不足：HS256 至少需要 " + MIN_SECRET_BYTES + " 字节，请通过环境变量 RBI_JWT_SECRET 配置");
         }
-        if (secret.contains("report-bi-platform-secret-key")) {
-            log.warn("[安全] 正在使用仓库内置的默认 jwt.secret，生产环境请务必通过 RBI_JWT_SECRET 覆盖");
+        boolean builtin = secret.contains("report-bi-platform-local-dev-only")
+                || secret.contains("report-bi-platform-secret-key");
+        if (builtin && !allowDevSecret) {
+            throw new IllegalStateException("拒绝使用仓库内置 jwt.secret 启动。请设置 RBI_JWT_SECRET（至少 32 字节），或仅在 dev profile 下演示");
+        }
+        if (builtin) {
+            log.warn("[安全] 正在使用仓库内置的默认 jwt.secret，仅限 dev。生产环境请通过 RBI_JWT_SECRET 覆盖");
         }
     }
 
@@ -190,9 +203,12 @@ public class AuthService {
                     (org.springframework.web.context.request.ServletRequestAttributes)
                             org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
             if (attrs == null) return null;
-            javax.servlet.http.HttpServletRequest req = attrs.getRequest();
-            String xff = req.getHeader("X-Forwarded-For");
-            return xff == null ? req.getRemoteAddr() : xff.split(",")[0].trim();
+            HttpServletRequest req = attrs.getRequest();
+            if (trustProxy) {
+                String xff = req.getHeader("X-Forwarded-For");
+                if (xff != null && !xff.isBlank()) return xff.split(",")[0].trim();
+            }
+            return req.getRemoteAddr();
         } catch (Exception e) {
             return null;
         }
@@ -226,8 +242,8 @@ public class AuthService {
     public Map<String, Object> verifyMfaLogin(String mfaToken, String code) {
         Long uid;
         try {
-            Claims c = Jwts.parserBuilder().setSigningKey(key()).requireIssuer(issuer).build()
-                    .parseClaimsJws(mfaToken).getBody();
+            Claims c = Jwts.parser().verifyWith(key()).requireIssuer(issuer).build()
+                    .parseSignedClaims(mfaToken).getPayload();
             if (c.get("mfa") == null) throw new BizException(401, "二次验证令牌无效");
             uid = Long.valueOf(String.valueOf(c.get("uid")));
         } catch (BizException e) {
@@ -469,12 +485,12 @@ public class AuthService {
     /** 解析令牌，失败一律 401 */
     public CurrentUser parse(String token) {
         try {
-            Claims c = Jwts.parserBuilder()
-                    .setSigningKey(key())
+            Claims c = Jwts.parser()
+                    .verifyWith(key())
                     .requireIssuer(issuer)
                     .build()
-                    .parseClaimsJws(token)
-                    .getBody();
+                    .parseSignedClaims(token)
+                    .getPayload();
             if (c.get("mfa") != null) throw new BizException(401, "需要完成二次验证");
             CurrentUser u = new CurrentUser();
             u.setUsername(c.getSubject());
@@ -598,16 +614,16 @@ public class AuthService {
     private String issue(User user, List<String> roles, String jti) {
         Date now = new Date();
         return Jwts.builder()
-                .setSubject(user.getUsername())
-                .setIssuer(issuer)
-                .setId(jti)
+                .subject(user.getUsername())
+                .issuer(issuer)
+                .id(jti)
                 .claim("uid", user.getId())
                 .claim("roles", roles)
                 .claim("ver", user.getTokenVersion() == null ? 0 : user.getTokenVersion())
                 .claim("dept", user.getDeptId())
-                .setIssuedAt(now)
-                .setExpiration(new Date(now.getTime() + expiration))
-                .signWith(key(), SignatureAlgorithm.HS256)
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + expiration))
+                .signWith(key())
                 .compact();
     }
 
@@ -615,13 +631,13 @@ public class AuthService {
     private String issueMfaToken(User user) {
         Date now = new Date();
         return Jwts.builder()
-                .setSubject(user.getUsername())
-                .setIssuer(issuer)
+                .subject(user.getUsername())
+                .issuer(issuer)
                 .claim("uid", user.getId())
                 .claim("mfa", 1)
-                .setIssuedAt(now)
-                .setExpiration(new Date(now.getTime() + 5 * 60 * 1000L))
-                .signWith(key(), SignatureAlgorithm.HS256)
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + 5 * 60 * 1000L))
+                .signWith(key())
                 .compact();
     }
 

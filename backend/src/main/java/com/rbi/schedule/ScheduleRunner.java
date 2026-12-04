@@ -51,6 +51,7 @@ public class ScheduleRunner {
     private final ReportMapper reportMapper;
     private final DatasetQueryService datasetQueryService;
     private final ExportService exportService;
+    private final com.rbi.export.PdfExportService pdfExportService;
     private final MailService mailService;
 
     @Value("${rbi.export.dir:./export}")
@@ -124,12 +125,19 @@ public class ScheduleRunner {
         CurrentUser previous = AuthContext.get();
         try {
             AuthContext.set(AuthContext.systemUser());
-            log.info("[调度] 执行任务 #{} {}（type={}）", schedule.getId(), schedule.getName(), schedule.getType());
-            execute(schedule);
-            schedule.setLastRunTime(new Date());
-            schedule.setRetryCount(0);
-            schedule.setLastError(null);
-            log.info("[调度] 任务 #{} 执行成功", schedule.getId());
+            if (!conditionAllows(schedule)) {
+                log.info("[调度] 任务 #{} 不满足发送条件，本轮跳过", schedule.getId());
+                schedule.setLastRunTime(new Date());
+                schedule.setLastError(null);
+                schedule.setRetryCount(0);
+            } else {
+                log.info("[调度] 执行任务 #{} {}（type={}）", schedule.getId(), schedule.getName(), schedule.getType());
+                execute(schedule);
+                schedule.setLastRunTime(new Date());
+                schedule.setRetryCount(0);
+                schedule.setLastError(null);
+                log.info("[调度] 任务 #{} 执行成功", schedule.getId());
+            }
         } catch (Exception e) {
             schedule.setLastRunTime(new Date());
             errorText = e.getMessage();
@@ -235,9 +243,67 @@ public class ScheduleRunner {
                 mailService.sendReport(reportId, report.getName(), schedule.getReceiver());
                 return;
             }
+            case "ftp":
+                sendFtp(schedule);
+                return;
+            case "print":
+                printPdf(schedule);
+                return;
             default:
                 log.warn("[调度] 未知任务类型: {}", type);
         }
+    }
+
+    private boolean conditionAllows(Schedule schedule) {
+        String expr = schedule.getConditionExpr();
+        if (expr == null || expr.isBlank() || "always".equalsIgnoreCase(expr)) return true;
+        if ("skip-weekend".equalsIgnoreCase(expr.trim())) {
+            java.time.DayOfWeek day = java.time.LocalDate.now().getDayOfWeek();
+            return day != java.time.DayOfWeek.SATURDAY && day != java.time.DayOfWeek.SUNDAY;
+        }
+        return true;
+    }
+
+    private void sendFtp(Schedule schedule) throws IOException {
+        if (schedule.getReportId() == null) throw new BizException("FTP 任务未指定报表");
+        if (schedule.getFtpHost() == null || schedule.getFtpHost().isBlank()) throw new BizException("FTP 主机未配置");
+        byte[] bytes = exportService.reportToXlsx(schedule.getReportId(), new java.util.HashMap<>(), "定时推送");
+        String name = "report-" + schedule.getReportId() + "-" + System.currentTimeMillis() + ".xlsx";
+        org.apache.commons.net.ftp.FTPClient client = new org.apache.commons.net.ftp.FTPClient();
+        try {
+            int port = schedule.getFtpPort() == null ? 21 : schedule.getFtpPort();
+            client.connect(schedule.getFtpHost(), port);
+            if (!client.login(schedule.getFtpUser() == null ? "anonymous" : schedule.getFtpUser(),
+                    schedule.getFtpPassword() == null ? "" : schedule.getFtpPassword())) {
+                throw new BizException("FTP 登录失败");
+            }
+            client.enterLocalPassiveMode();
+            client.setFileType(org.apache.commons.net.ftp.FTP.BINARY_FILE_TYPE);
+            String dir = schedule.getFtpPath() == null || schedule.getFtpPath().isBlank() ? "/" : schedule.getFtpPath();
+            if (!"/".equals(dir) && !client.changeWorkingDirectory(dir)) throw new BizException("FTP 目录不存在");
+            try (java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(bytes)) {
+                if (!client.storeFile(name, in)) throw new BizException("FTP 上传失败");
+            }
+            log.info("[调度] 任务 #{} 已上传 {}", schedule.getId(), name);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e.getMessage(), e);
+        } finally {
+            if (client.isConnected()) {
+                try { client.logout(); client.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void printPdf(Schedule schedule) throws IOException {
+        if (schedule.getReportId() == null) throw new BizException("打印任务未指定报表");
+        byte[] bytes = pdfExportService.reportToPdf(schedule.getReportId(), new java.util.HashMap<>(), "定时套打");
+        Path dir = Paths.get(exportDir).toAbsolutePath().normalize();
+        Files.createDirectories(dir);
+        Path target = dir.resolve("print-" + schedule.getReportId() + "-" + System.currentTimeMillis() + ".pdf");
+        Files.write(target, bytes);
+        log.info("[调度] 任务 #{} 套打 PDF {}", schedule.getId(), target);
     }
 
     /** 供管理端手动触发（不推进 cron，只执行一次） */

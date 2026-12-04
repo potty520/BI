@@ -6,6 +6,7 @@ import com.rbi.common.BizException;
 import com.rbi.common.R;
 import com.rbi.config.DataSourceProvider;
 import com.rbi.datasource.JdbcExecutor;
+import com.rbi.datasource.JoinSqlBuilder;
 import com.rbi.engine.ExpandEngine;
 import com.rbi.export.ExportService;
 import com.rbi.export.PdfExportService;
@@ -232,6 +233,65 @@ public class DataController {
         return R.ok(datasetQuery.query(d, p));
     }
 
+    /** 当前数据源的业务表，供多表关联选择。 */
+    @GetMapping("/datasources/{id}/tables")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> tables(@PathVariable Long id) {
+        Datasource d = requireJdbc(id);
+        return R.ok(jdbc.tables(d.getDriverClass(), d.getJdbcUrl(), d.getUsername(), d.getPasswordEnc()));
+    }
+
+    /** 某张表的列。 */
+    @GetMapping("/datasources/{id}/columns")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> columns(@PathVariable Long id, @RequestParam String table) {
+        Datasource d = requireJdbc(id);
+        return R.ok(jdbc.columns(d.getDriverClass(), d.getJdbcUrl(), d.getUsername(), d.getPasswordEnc(), table));
+    }
+
+    /**
+     * 按表、关联键、输出字段生成 JOIN 并返回结果。
+     * 配置由 JoinSqlBuilder 限制为标识符和 INNER/LEFT，不接受手写 SQL。
+     */
+    @PostMapping("/sql/join")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> joinQuery(@RequestBody Map<String, Object> body) {
+        long dsId = 1L;
+        if (body != null && body.get("datasourceId") != null && !String.valueOf(body.get("datasourceId")).isBlank()) {
+            try {
+                dsId = Long.parseLong(String.valueOf(body.get("datasourceId")));
+            } catch (NumberFormatException e) {
+                throw new BizException(400, "数据源不正确");
+            }
+        }
+        Datasource d = requireJdbc(dsId);
+        String sql = JoinSqlBuilder.build(body);
+        int limit = 1000;
+        if (body.get("limit") != null) {
+            try {
+                limit = Integer.parseInt(String.valueOf(body.get("limit")));
+            } catch (NumberFormatException e) {
+                throw new BizException(400, "行数上限不正确");
+            }
+            limit = Math.max(1, Math.min(1000, limit));
+        }
+        List<Map<String, Object>> rows = jdbc.query(
+                d.getDriverClass(), d.getJdbcUrl(), d.getUsername(), d.getPasswordEnc(),
+                sql + " LIMIT " + limit);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sql", sql);
+        out.put("rows", rows);
+        out.put("truncated", rows.size() >= limit);
+        return R.ok(out);
+    }
+
+    private Datasource requireJdbc(Long id) {
+        Datasource d = dsMapper.selectById(id);
+        if (d == null) throw new BizException("数据源不存在");
+        if (d.getJdbcUrl() == null || d.getJdbcUrl().isBlank()) throw new BizException("该数据源没有 JDBC 连接");
+        return d;
+    }
+
     private void assertReadOnly(String sql) {
         if (sql.isEmpty()) throw new BizException(400, "SQL 不能为空");
         String normalized = sql.replaceAll("/\\*.*?\\*/", " ").replaceAll("--[^\\n]*", " ").trim();
@@ -375,7 +435,7 @@ public class DataController {
     }
 
     @PostMapping("/charts/{id}/data")
-    public R<?> chartData(@PathVariable Long id) {
+    public R<?> chartData(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> body) {
         Chart c = chartMapper.selectById(id);
         if (c == null) throw new BizException("图表不存在");
         Map<String, Object> cfg;
@@ -385,11 +445,30 @@ public class DataController {
             cfg = new HashMap<>();
         }
         String dim = String.valueOf(cfg.getOrDefault("dim", "region"));
+        if (body != null && body.get("drillDim") != null && !String.valueOf(body.get("drillDim")).isBlank()) {
+            dim = fieldName(body.get("drillDim"), dim);
+        }
         String metric = String.valueOf(cfg.getOrDefault("metric", "amount"));
         String agg = String.valueOf(cfg.getOrDefault("agg", "SUM"));
-        List<Map<String, Object>> rows = datasetQuery.queryById(c.getDatasetId(), new HashMap<>());
+        String parentDim = body == null || body.get("parentDim") == null ? null : fieldName(body.get("parentDim"), null);
+        String parentValue = body == null || body.get("parentValue") == null ? null : String.valueOf(body.get("parentValue"));
+        String startDate = dateParam(body, "startDate");
+        String endDate = dateParam(body, "endDate");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> filters = body != null && body.get("filters") instanceof Map
+                ? (Map<String, Object>) body.get("filters") : new HashMap<>();
+        Map<String, Object> queryParams = new HashMap<>();
+        if (startDate != null) queryParams.put("startDate", startDate);
+        if (endDate != null) queryParams.put("endDate", endDate);
+        if (filters.get("region") != null && !String.valueOf(filters.get("region")).isBlank()) {
+            queryParams.put("region", filters.get("region"));
+        }
+        List<Map<String, Object>> rows = datasetQuery.queryById(c.getDatasetId(), queryParams);
         Map<String, Double> grouped = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
+            if (!inDateRange(r, startDate, endDate)) continue;
+            if (parentDim != null && parentValue != null && !parentValue.equals(String.valueOf(r.get(parentDim)))) continue;
+            if (!matchChartFilters(r, filters)) continue;
             String k = String.valueOf(r.getOrDefault(dim, ""));
             double v;
             try {
@@ -407,6 +486,39 @@ public class DataController {
             out.add(m);
         }
         return R.ok(out);
+    }
+
+    private String fieldName(Object raw, String fallback) {
+        if (raw == null) return fallback;
+        String s = String.valueOf(raw).trim();
+        return s.matches("[A-Za-z_][A-Za-z0-9_]{0,63}") ? s : fallback;
+    }
+
+    private String dateParam(Map<String, Object> body, String key) {
+        if (body == null || body.get(key) == null) return null;
+        String v = String.valueOf(body.get(key)).trim();
+        return v.matches("\\d{4}-\\d{2}-\\d{2}") ? v : null;
+    }
+
+    /** 行里有 order_date 时再按区间收一次，和 SQL 的 ${date_filter} 对齐。 */
+    private boolean inDateRange(Map<String, Object> row, String start, String end) {
+        if (start == null && end == null) return true;
+        Object raw = row.get("order_date");
+        if (raw == null) return true;
+        String d = String.valueOf(raw);
+        if (d.length() >= 10) d = d.substring(0, 10);
+        if (!d.matches("\\d{4}-\\d{2}-\\d{2}")) return true;
+        if (start != null && d.compareTo(start) < 0) return false;
+        if (end != null && d.compareTo(end) > 0) return false;
+        return true;
+    }
+
+    private boolean matchChartFilters(Map<String, Object> row, Map<String, Object> filters) {
+        for (Map.Entry<String, Object> e : filters.entrySet()) {
+            if (e.getValue() == null || String.valueOf(e.getValue()).isBlank()) continue;
+            if (!String.valueOf(e.getValue()).equals(String.valueOf(row.get(e.getKey())))) return false;
+        }
+        return true;
     }
 
     @GetMapping("/dashboards")
@@ -438,6 +550,50 @@ public class DataController {
         List<Map<String, Object>> recs = body == null ? null : (List<Map<String, Object>>) body.get("records");
         String op = body == null ? "insert" : String.valueOf(body.getOrDefault("op", "insert"));
         return R.ok(formService.submit(id, recs, op));
+    }
+
+    @GetMapping("/forms/{id}/entries")
+    public R<?> formEntries(@PathVariable Long id) {
+        return R.ok(formService.entries(id));
+    }
+
+    @PostMapping("/forms/{id}/entries")
+    public R<?> saveFormEntry(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        String status = body == null ? "draft" : String.valueOf(body.getOrDefault("status", "draft"));
+        String payload = body == null || body.get("payload") == null ? "[]" : String.valueOf(body.get("payload"));
+        String remark = body == null ? null : (body.get("remark") == null ? null : String.valueOf(body.get("remark")));
+        return R.ok(formService.saveEntry(id, status, payload, remark));
+    }
+
+    @PostMapping("/forms/entries/{entryId}/review")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> reviewFormEntry(@PathVariable Long entryId, @RequestBody Map<String, Object> body) {
+        String status = body == null ? "approved" : String.valueOf(body.getOrDefault("status", "approved"));
+        String remark = body == null || body.get("remark") == null ? null : String.valueOf(body.get("remark"));
+        return R.ok(formService.review(entryId, status, remark));
+    }
+
+    @PostMapping("/forms/{id}/import")
+    public R<?> importForm(@PathVariable Long id, @RequestParam("file") org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
+        return R.ok(formService.importExcel(id, file.getBytes()));
+    }
+
+    @PostMapping("/datasets/{id}/extract")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> extractDataset(@PathVariable Long id) {
+        return R.ok(datasetQuery.extract(id));
+    }
+
+    @PostMapping("/datasets/{id}/direct")
+    @RequireRole({"ADMIN", "ANALYST"})
+    public R<?> directDataset(@PathVariable Long id) {
+        return R.ok(datasetQuery.direct(id));
+    }
+
+    @PostMapping("/datasets/warmup")
+    @RequireRole("ADMIN")
+    public R<?> warmupDatasets() {
+        return R.ok(Map.of("warmed", datasetQuery.warmup()));
     }
 
     // ---------- M07 自助分析 ----------
@@ -489,6 +645,17 @@ public class DataController {
         return download(bytes, "report-" + id + ".pdf", "application/pdf");
     }
 
+    @GetMapping("/reports/{id}/export.docx")
+    public ResponseEntity<byte[]> exportReportDocx(@PathVariable Long id,
+                                                   @RequestParam(required = false) Map<String, String> params) {
+        Map<String, Object> p = new HashMap<>();
+        if (params != null) p.putAll(params);
+        p.remove("id");
+        byte[] bytes = exportService.reportToDocx(id, p, watermark());
+        return download(bytes, "report-" + id + ".docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    }
+
     /** 数据集导出为 CSV（UTF-8 BOM，Excel 直接打开不乱码） */    @GetMapping("/datasets/{id}/export.csv")
     public ResponseEntity<byte[]> exportDataset(@PathVariable Long id,
                                                @RequestParam(required = false) Map<String, String> params) {
@@ -516,8 +683,9 @@ public class DataController {
         return new ResponseEntity<>(bytes, headers, org.springframework.http.HttpStatus.OK);
     }
 
-    // ---------- 演示数据直通 ----------
+    /** 演示库直通查询，只给管理员，避免任意登录用户扫业务表 */
     @GetMapping("/demo/sales")
+    @RequireRole("ADMIN")
     public R<?> demoSales() {
         return R.ok(jdbc.query(testDb.driver(), testDb.url(), testDb.username(), testDb.password(),
                 "SELECT * FROM demo_sales ORDER BY id LIMIT 200"));

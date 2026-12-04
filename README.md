@@ -7,7 +7,7 @@
 | 层次 | 技术 |
 | --- | --- |
 | 前端 | Vue 3 + Vite 5 + Element Plus + ECharts 5 + Pinia + vue-router |
-| 后端 | Java 8 + Spring Boot 2.7.18 + MyBatis-Plus 3.5.5 + JWT + Lombok |
+| 后端 | JDK 17 + Spring Boot 3.5 + MyBatis-Plus 3.5 + JWT + Lombok |
 | 存储 | 生产：MySQL 8（元数据库 + 业务库分离）；本地开发：H2 内存库（`--spring.profiles.active=dev` 免装数据库）；数据源层可接 MySQL/Oracle/SQLServer/PostgreSQL/达梦/人大金仓/GaussDB |
 | 部署 | 前后端打包单 Jar，内嵌 Tomcat，`java -jar` 一条命令启动 |
 
@@ -36,7 +36,7 @@
 
 - 令牌只携带 `uid / username / roles`，权限判断一律以服务端解析结果为准；前端 localStorage 里的任何标记都不参与授权决策；
 - 未登录返回 **HTTP 401**，越权返回 **403**，登录失败 5 次锁定 5 分钟返回 **429**；
-- 密钥通过 `RBI_JWT_SECRET` 注入（≥32 字节），仓库内默认值仅供本机开发，启动日志会告警。
+- 密钥通过 `RBI_JWT_SECRET` 注入（≥32 字节）。仓库内默认值只允许 `dev` profile 启动；其它环境仍用默认值会直接拒绝启动。
 
 ### 角色矩阵
 

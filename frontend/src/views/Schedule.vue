@@ -34,8 +34,16 @@
         <el-form-item label="任务名称"><el-input v-model="form.name"/></el-form-item>
         <el-form-item label="关联报表"><el-input-number v-model="form.reportId" :min="1" style="width:100%"/></el-form-item>
         <el-form-item label="Cron 表达式"><el-input v-model="form.cron" class="mono"/></el-form-item>
-        <el-form-item label="任务类型"><el-select v-model="form.type" style="width:100%"><el-option label="邮件推送" value="email"/><el-option label="消息推送" value="message"/><el-option label="定时导出" value="export"/><el-option label="定时刷新" value="refresh"/></el-select></el-form-item>
-        <el-form-item label="接收人"><el-input v-model="form.receiver" placeholder="邮箱/消息接收人"/></el-form-item>
+        <el-form-item label="任务类型"><el-select v-model="form.type" style="width:100%"><el-option label="邮件推送" value="email"/><el-option label="FTP 推送" value="ftp"/><el-option label="定时套打" value="print"/><el-option label="定时导出" value="export"/><el-option label="定时刷新" value="refresh"/></el-select></el-form-item>
+        <el-form-item label="发送条件"><el-select v-model="form.conditionExpr" style="width:100%"><el-option label="总是发送" value="always"/><el-option label="跳过周末" value="skip-weekend"/></el-select></el-form-item>
+        <el-form-item label="接收人"><el-input v-model="form.receiver" placeholder="邮箱"/></el-form-item>
+        <template v-if="form.type==='ftp'">
+          <el-form-item label="FTP 主机"><el-input v-model="form.ftpHost"/></el-form-item>
+          <el-form-item label="端口"><el-input-number v-model="form.ftpPort" :min="1" :max="65535"/></el-form-item>
+          <el-form-item label="账号"><el-input v-model="form.ftpUser"/></el-form-item>
+          <el-form-item label="密码"><el-input v-model="form.ftpPassword" show-password/></el-form-item>
+          <el-form-item label="目录"><el-input v-model="form.ftpPath" placeholder="/"/></el-form-item>
+        </template>
         <el-form-item label="状态"><el-switch v-model="form.enabled" :active-value="1" :inactive-value="0"/></el-form-item>
       </el-form>
       <template #footer><el-button @click="dialog=false">取消</el-button><el-button type="primary" @click="save">保存</el-button></template>
@@ -49,9 +57,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { api } from '../api'
 const list=ref([]), dialog=ref(false), form=ref({type:'email',enabled:1,reportId:1})
-const typeLabel=t=>({email:'邮件推送',message:'消息推送',export:'定时导出',refresh:'定时刷新'}[t]||t)
+const typeLabel=t=>({email:'邮件推送',ftp:'FTP 推送',print:'定时套打',export:'定时导出',refresh:'定时刷新'}[t]||t)
 async function load(){ list.value=(await api.schedules()).data }
-function openDialog(row){ form.value=row?{...row}:{type:'email',enabled:1,reportId:1,cron:'0 0 9 * * ?'}; dialog.value=true }
+function openDialog(row){ form.value=row?{...row}:{type:'email',enabled:1,reportId:1,cron:'0 0 9 * * ?',conditionExpr:'always',ftpPort:21}; dialog.value=true }
 async function save(){ await api.saveSchedule(form.value); ElMessage.success('保存成功'); dialog.value=false; load() }
 async function runNow(row){
   try {

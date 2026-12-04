@@ -68,6 +68,10 @@ rbi:
     reset-url: ${RBI_RESET_URL:http://127.0.0.1:18088/#/reset-password}
     # 仅开发环境开启：找回密码接口直接返回 token，便于无邮箱时联调
     reset-debug: ${RBI_RESET_DEBUG:false}
+    # 非 dev 禁止用仓库内置 jwt.secret 启动；dev profile 会把它打开
+    allow-dev-secret: false
+    # 只有在可信反向代理后面才采信 X-Forwarded-For
+    trust-proxy: ${RBI_TRUST_PROXY:false}
     # 密码有效期（天），<=0 表示不过期
     pwd-expire-days: ${RBI_PWD_EXPIRE_DAYS:90}
   # API 数据集允许访问的主机白名单（逗号分隔）；为空表示全部禁止，防 SSRF
@@ -94,6 +98,8 @@ rbi:
   export:
     # 导出文件落盘目录（调度导出、异步导出用）
     dir: ${RBI_EXPORT_DIR:./export}
+    # PDF 中文字体（.ttf 或 .ttc,0）。留空时按 Windows 宋体 / 微软雅黑 / Noto CJK 依次查找
+    font: ${RBI_EXPORT_FONT:}
   mail-from: ${RBI_MAIL_FROM:bi@localhost}
   # 调度失败告警接收人（逗号分隔），为空则仅记日志
   alert-to: ${RBI_ALERT_TO:}

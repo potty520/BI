@@ -2,6 +2,7 @@ package com.rbi.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rbi.common.BizException;
+import com.rbi.engine.CellModel;
 import com.rbi.engine.ExpandEngine;
 import com.rbi.engine.LayoutModel;
 import com.rbi.entity.Report;
@@ -36,7 +37,7 @@ public class ReportService {
         LayoutModel layout = parseLayout(r.getLayoutJson());
         List<Map<String,Object>> data = r.getDatasetId()==null
                 ? new ArrayList<>() : datasetQuery.queryById(r.getDatasetId(), params);
-        return new ExpandEngine().expand(layout, data);
+        return new ExpandEngine().expand(layout, data, extraDatasets(layout, params, r.getDatasetId()));
     }
 
     /** 直接用传入布局渲染（设计器实时预览，无需先保存） */
@@ -48,7 +49,7 @@ public class ReportService {
             Map<String,Object> params = body.get("params") instanceof Map
                     ? (Map<String,Object>) body.get("params") : new HashMap<>();
             List<Map<String,Object>> data = dsId==null ? new ArrayList<>() : datasetQuery.queryById(dsId, params);
-            return new ExpandEngine().expand(layout, data);
+            return new ExpandEngine().expand(layout, data, extraDatasets(layout, params, dsId));
         } catch (BizException e) { throw e;
         } catch (Exception e) { throw new BizException("预览失败: " + e.getMessage()); }
     }
@@ -105,6 +106,17 @@ public class ReportService {
         r.setCurrentVersion(version);
         reportMapper.updateById(r);
         return r;
+    }
+
+    private Map<Long, List<Map<String,Object>>> extraDatasets(LayoutModel layout, Map<String,Object> params, Long primaryId) {
+        Map<Long, List<Map<String,Object>>> extras = new LinkedHashMap<>();
+        if (layout == null) return extras;
+        for (CellModel cell : layout.getCells()) {
+            Long id = cell.getDatasetId();
+            if (id == null || id.equals(primaryId) || extras.containsKey(id)) continue;
+            extras.put(id, datasetQuery.queryById(id, params));
+        }
+        return extras;
     }
 
     private LayoutModel parseLayout(String json) {

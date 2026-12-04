@@ -108,7 +108,13 @@ CREATE TABLE IF NOT EXISTS rbi_schedule (
   locked_until TIMESTAMP,  -- 多节点防重：租约到期前其它节点不领取
   retry_count INT DEFAULT 0,
   max_retries INT DEFAULT 3,
-  last_error VARCHAR(512)
+  last_error VARCHAR(512),
+  condition_expr VARCHAR(64),
+  ftp_host VARCHAR(128),
+  ftp_port INT,
+  ftp_user VARCHAR(64),
+  ftp_password VARCHAR(128),
+  ftp_path VARCHAR(256)
 );
 CREATE TABLE IF NOT EXISTS rbi_op_log (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -235,4 +241,42 @@ CREATE TABLE IF NOT EXISTS rbi_metric (
   caliber VARCHAR(512),                -- 口径说明
   lineage_json TEXT,                   -- 血缘 M08-03
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS rbi_form_entry (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  form_id BIGINT,
+  status VARCHAR(16),
+  payload_json TEXT,
+  submitter VARCHAR(64),
+  reviewer VARCHAR(64),
+  remark VARCHAR(256),
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rbi_notice (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  title VARCHAR(128),
+  content VARCHAR(1024),
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rbi_todo (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT,
+  title VARCHAR(256),
+  status VARCHAR(16),
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rbi_favorite (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT,
+  resource_type VARCHAR(32),
+  resource_id BIGINT,
+  name VARCHAR(128),
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rbi_plugin (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  body VARCHAR(512),
+  enabled INT DEFAULT 1
 );

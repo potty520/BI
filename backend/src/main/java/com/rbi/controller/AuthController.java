@@ -66,7 +66,7 @@ public class AuthController {
     /** 申请找回密码（无需登录，避免账号枚举：无论邮箱是否存在都返回同一提示） */
     @PostMapping("/forgot")
     public R<?> forgot(@RequestBody java.util.Map<String, String> body,
-                       javax.servlet.http.HttpServletRequest request) {
+                       jakarta.servlet.http.HttpServletRequest request) {
         String token = auth.requestReset(body == null ? null : body.get("username"), request.getRemoteAddr());
         return R.ok(token == null ? "如果账号存在，重置邮件已发送，请查收邮箱" : token);
     }

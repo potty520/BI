@@ -1,24 +1,27 @@
-# 本地开发 / 冒烟测试用：H2 内存库，免装 MySQL 即可跑通全部接口
+# 本地开发：连本机 MySQL。单机即可，不需要集群。
+# 专用实例监听 127.0.0.1:3307，root 无密码，只给本机演示用。
 # 启动：java -jar target/report-bi-platform-1.0.0.jar --spring.profiles.active=dev
 spring:
   datasource:
-    driver-class-name: org.h2.Driver
-    url: jdbc:h2:mem:rbi;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
-    username: sa
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:3307/rbi_platform?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: root
     password: ""
     hikari:
-      maximum-pool-size: 5
+      maximum-pool-size: 10
       minimum-idle: 1
 
 rbi:
+  security:
+    allow-dev-secret: true
   test-datasource:
-    driver: org.h2.Driver
-    url: jdbc:h2:mem:rbi;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
-    username: sa
+    driver: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:3307/rbi_testdb?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: root
     password: ""
   export:
     dir: ./export
 
 logging:
   level:
-    com.rbi: DEBUG
+    com.rbi: INFO

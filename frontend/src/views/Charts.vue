@@ -50,6 +50,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
 import { api } from '../api'
+import { chinaMapOption, ensureChinaMap } from '../geo/chinaMap'
 
 const charts=ref([]), datasets=ref([]), fields=ref([]), datasetId=ref(0)
 const dialog=ref(false), form=ref({type:'bar'}), cfg=ref({dim:'region',metric:'amount',agg:'SUM',title:''})
@@ -57,7 +58,7 @@ const chartEls={}, chartInstances={}
 const types=[
   {v:'bar',l:'柱状图'},{v:'line',l:'折线图'},{v:'pie',l:'饼图'},{v:'area',l:'面积图'},
   {v:'scatter',l:'散点图'},{v:'gauge',l:'仪表盘'},{v:'barH',l:'横向条形图'},{v:'stack',l:'堆叠柱状图'},
-  {v:'funnel',l:'漏斗图'},{v:'radar',l:'雷达图'},{v:'rose',l:'玫瑰图'},{v:'comb',l:'组合图'}
+  {v:'funnel',l:'漏斗图'},{v:'radar',l:'雷达图'},{v:'rose',l:'玫瑰图'},{v:'comb',l:'组合图'},{v:'map',l:'中国地图'}
 ]
 const typeLabel=t=>types.find(x=>x.v===t)?.l||t
 function setChartRef(el,id){ if(el) chartEls[id]=el }
@@ -84,7 +85,14 @@ async function renderChart(c){
   // 卡片被过滤隐藏后重新挂载时 el 会换新节点，旧实例必须废弃重建
   if(!inst || inst.getDom()!==el){ if(inst) inst.dispose(); inst=echarts.init(el); chartInstances[c.id]=inst }
   const conf=parseCfg(c)
-  const data=(await api.chartData(c.id)).data
+  const body={}
+  if(c.type==='map') body.drillDim = (!conf.dim || conf.dim==='region') ? 'province' : conf.dim
+  const data=(await api.chartData(c.id, body)).data
+  if(c.type==='map'){
+    await ensureChinaMap()
+    inst.setOption(chinaMapOption(data), true)
+    return
+  }
   inst.setOption(option(c.type,conf,data),true)
 }
 function option(type,conf,data){

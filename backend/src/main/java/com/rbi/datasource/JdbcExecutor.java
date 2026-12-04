@@ -84,6 +84,39 @@ public class JdbcExecutor {
         return rows;
     }
 
+    /** 当前库的表和视图，只返回合法标识符。 */
+    public List<String> tables(String driver, String url, String username, String password) {
+        loadDriver(driver);
+        List<String> names = new ArrayList<>();
+        try (Connection conn = DriverManager.getConnection(url, username, password == null ? "" : password);
+             ResultSet rs = conn.getMetaData().getTables(conn.getCatalog(), null, "%", new String[]{"TABLE", "VIEW"})) {
+            while (rs.next()) {
+                String name = rs.getString("TABLE_NAME");
+                if (name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*")) names.add(name);
+            }
+        } catch (SQLException e) {
+            throw new BizException("读取表失败: " + e.getMessage());
+        }
+        return names;
+    }
+
+    /** 指定表的列名。表名先校验，避免拼进元数据查询。 */
+    public List<String> columns(String driver, String url, String username, String password, String table) {
+        if (table == null || !table.matches("[A-Za-z_][A-Za-z0-9_]*")) throw new BizException("表名不合法");
+        loadDriver(driver);
+        List<String> names = new ArrayList<>();
+        try (Connection conn = DriverManager.getConnection(url, username, password == null ? "" : password);
+             ResultSet rs = conn.getMetaData().getColumns(conn.getCatalog(), null, table, "%")) {
+            while (rs.next()) {
+                String name = rs.getString("COLUMN_NAME");
+                if (name != null && name.matches("[A-Za-z_][A-Za-z0-9_]*")) names.add(name);
+            }
+        } catch (SQLException e) {
+            throw new BizException("读取字段失败: " + e.getMessage());
+        }
+        return names;
+    }
+
     /** 执行更新（填报入库 M06-03） */
     public int execute(String driver, String url, String username, String password, String sql) {
         loadDriver(driver);

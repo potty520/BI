@@ -28,6 +28,15 @@
         <!-- 分析区 -->
         <el-col :span="20">
           <div class="drop-zones">
+            <div class="zone">
+              <div class="zone-title">建模</div>
+              <el-select v-model="model.op" clearable placeholder="分组分析" style="width:140px">
+                <el-option label="关联" value="join"/><el-option label="合并" value="union"/>
+                <el-option label="透视" value="pivot"/><el-option label="计算列" value="calc"/>
+              </el-select>
+              <el-input-number v-if="model.op==='join'||model.op==='union'" v-model="model.rightId" :min="1" placeholder="右数据集" />
+              <el-input v-if="model.op==='calc'" v-model="model.expr" placeholder="amount*0.1" style="width:160px" />
+            </div>
             <div class="zone" @dragover.prevent @drop.prevent="drop($event,'rows')">
               <div class="zone-title">行维度</div>
               <el-tag v-for="(f,i) in cfg.rows" :key="f" closable @close="cfg.rows.splice(i,1)" type="primary" effect="plain">{{ f }}</el-tag>
@@ -85,6 +94,7 @@ import { api } from '../api'
 
 const datasets=ref([]), datasetId=ref(1), fields=ref([]), loading=ref(false)
 const cfg=ref({rows:['region'],cols:[],values:[{field:'amount',agg:'SUM'}],filters:[],sorts:[],quick:''})
+const model=ref({op:'',rightId:1,expr:'ROUND(amount*0.1,2)',column:'calc',leftKey:'region',rightKey:'region',dim:'region',columnField:'category',metric:'amount'})
 const columns=ref([]), rows=ref([]), resultTotal=ref(0), showSql=ref(false)
 const sortField=ref(''), sortDir=ref('desc')
 const dragField=ref(null)
@@ -113,7 +123,19 @@ async function loadFields(){
 async function run(){
   loading.value=true
   try{
-    const res=await api.analysisRun({datasetId:datasetId.value,config:cfg.value})
+    const config={...cfg.value}
+    if(model.value.op){
+      config.op=model.value.op
+      config.rightId=model.value.rightId
+      config.leftKey=model.value.leftKey
+      config.rightKey=model.value.rightKey
+      config.expr=model.value.expr
+      config.column=model.value.column
+      config.dim=model.value.dim
+      config.metric=model.value.metric
+      if(model.value.op==='pivot') config.column=model.value.columnField
+    }
+    const res=await api.analysisRun({datasetId:datasetId.value,config})
     columns.value=res.data.columns; rows.value=res.data.rows; resultTotal.value=res.data.total
   }catch(e){}finally{loading.value=false}
 }

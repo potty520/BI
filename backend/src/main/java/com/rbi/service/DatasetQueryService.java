@@ -104,6 +104,8 @@ public class DatasetQueryService {
         String type = ds.getType() == null ? "sql" : ds.getType();
         if ("sql".equalsIgnoreCase(type)) return runSql(ds, p);
         if ("api".equalsIgnoreCase(type)) return runApi(ds, p);
+        if ("model".equalsIgnoreCase(type)) return runModel(ds, p);
+        if ("file".equalsIgnoreCase(type) || "extract".equalsIgnoreCase(type)) return runConfigData(ds);
         return runConfigData(ds);
     }
 
@@ -164,7 +166,7 @@ public class DatasetQueryService {
         }
 
         whitelist.put("region_filter", eqFragment("region", p.get("region")));
-        whitelist.put("date_filter", geDateFragment("order_date", p.get("startDate")));
+        whitelist.put("date_filter", dateFragment(p.get("startDate"), p.get("endDate")));
         for (Map.Entry<String, Object> e : p.entrySet()) {
             String k = e.getKey();
             if (!k.endsWith("_filter") || whitelist.containsKey(k)) continue;
@@ -188,6 +190,174 @@ public class DatasetQueryService {
         String v = String.valueOf(value).trim();
         if (!v.matches("\\d{4}-\\d{2}-\\d{2}")) return " ";
         return " AND " + column + " >= " + SqlSafeBuilder.literal(v) + " ";
+    }
+
+    /** 开始日期、结束日期都走已有的 ${date_filter}，结束日期可选。 */
+    private String dateFragment(Object start, Object end) {
+        StringBuilder sb = new StringBuilder();
+        if (start != null && String.valueOf(start).trim().matches("\\d{4}-\\d{2}-\\d{2}")) {
+            sb.append(" AND order_date >= ").append(SqlSafeBuilder.literal(String.valueOf(start).trim()));
+        }
+        if (end != null && String.valueOf(end).trim().matches("\\d{4}-\\d{2}-\\d{2}")) {
+            sb.append(" AND order_date <= ").append(SqlSafeBuilder.literal(String.valueOf(end).trim()));
+        }
+        return sb.length() == 0 ? " " : sb.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> runModel(Dataset ds, Map<String, Object> p) {
+        Map<String, Object> cfg = readConfig(ds);
+        String op = String.valueOf(cfg.getOrDefault("op", "join")).toLowerCase(Locale.ROOT);
+        if ("union".equals(op)) return union(cfg, p);
+        if ("pivot".equals(op)) return pivot(cfg, p);
+        if ("calc".equals(op)) return calc(cfg, p);
+        return join(cfg, p);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readConfig(Dataset ds) {
+        try {
+            if (ds.getConfigJson() == null) return new HashMap<>();
+            return om.readValue(ds.getConfigJson(), Map.class);
+        } catch (Exception e) {
+            throw new BizException("数据集配置解析失败");
+        }
+    }
+
+    private long cfgLong(Map<String, Object> cfg, String key) {
+        Object v = cfg.get(key);
+        if (v == null) throw new BizException("建模配置缺少 " + key);
+        return Long.parseLong(String.valueOf(v));
+    }
+
+    private List<Map<String, Object>> join(Map<String, Object> cfg, Map<String, Object> p) {
+        String leftKey = String.valueOf(cfg.getOrDefault("leftKey", "region"));
+        String rightKey = String.valueOf(cfg.getOrDefault("rightKey", leftKey));
+        List<Map<String, Object>> left = queryById(cfgLong(cfg, "leftId"), p);
+        List<Map<String, Object>> right = queryById(cfgLong(cfg, "rightId"), p);
+        Map<String, List<Map<String, Object>>> index = new LinkedHashMap<>();
+        for (Map<String, Object> row : right) {
+            index.computeIfAbsent(String.valueOf(row.get(rightKey)), k -> new ArrayList<>()).add(row);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : left) {
+            List<Map<String, Object>> hits = index.get(String.valueOf(row.get(leftKey)));
+            if (hits == null || hits.isEmpty()) {
+                out.add(new LinkedHashMap<>(row));
+                continue;
+            }
+            for (Map<String, Object> hit : hits) {
+                Map<String, Object> merged = new LinkedHashMap<>(row);
+                for (Map.Entry<String, Object> e : hit.entrySet()) {
+                    if (!merged.containsKey(e.getKey())) merged.put(e.getKey(), e.getValue());
+                    else merged.put("r_" + e.getKey(), e.getValue());
+                }
+                out.add(merged);
+                if (out.size() >= MAX_ROWS) return out;
+            }
+        }
+        return out;
+    }
+
+    public List<Map<String, Object>> model(Map<String, Object> cfg) {
+        Dataset ds = new Dataset();
+        ds.setType("model");
+        try {
+            ds.setConfigJson(om.writeValueAsString(cfg == null ? new HashMap<>() : cfg));
+        } catch (Exception e) {
+            throw new BizException("建模配置无法序列化");
+        }
+        return runModel(ds, new HashMap<>());
+    }
+
+    private List<Map<String, Object>> union(Map<String, Object> cfg, Map<String, Object> p) {
+        List<Map<String, Object>> out = new ArrayList<>(queryById(cfgLong(cfg, "leftId"), p));
+        out.addAll(queryById(cfgLong(cfg, "rightId"), p));
+        return out.size() > MAX_ROWS ? out.subList(0, MAX_ROWS) : out;
+    }
+
+    private List<Map<String, Object>> pivot(Map<String, Object> cfg, Map<String, Object> p) {
+        String dim = String.valueOf(cfg.getOrDefault("dim", "region"));
+        String col = String.valueOf(cfg.getOrDefault("column", "category"));
+        String metric = String.valueOf(cfg.getOrDefault("metric", "amount"));
+        List<Map<String, Object>> rows = queryById(cfgLong(cfg, "leftId"), p);
+        Map<String, Map<String, Object>> table = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String key = String.valueOf(row.get(dim));
+            Map<String, Object> line = table.computeIfAbsent(key, k -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put(dim, k);
+                return m;
+            });
+            String column = String.valueOf(row.get(col));
+            double add = 0;
+            try { add = Double.parseDouble(String.valueOf(row.get(metric))); } catch (Exception ignored) {}
+            double prev = line.get(column) instanceof Number ? ((Number) line.get(column)).doubleValue() : 0;
+            line.put(column, Math.round((prev + add) * 100) / 100.0);
+        }
+        return new ArrayList<>(table.values());
+    }
+
+    private List<Map<String, Object>> calc(Map<String, Object> cfg, Map<String, Object> p) {
+        String expr = String.valueOf(cfg.getOrDefault("expr", "0"));
+        String column = String.valueOf(cfg.getOrDefault("column", "calc"));
+        if (!column.matches("[a-zA-Z_][a-zA-Z0-9_]*")) throw new BizException("计算列名不合法");
+        List<Map<String, Object>> rows = queryById(cfgLong(cfg, "leftId"), p);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> copy = new LinkedHashMap<>(row);
+            com.rbi.engine.FormulaEngine.Context ctx = new com.rbi.engine.FormulaEngine.Context().rows(java.util.Collections.singletonList(row));
+            copy.put(column, com.rbi.engine.FormulaEngine.eval(expr, ctx));
+            out.add(copy);
+        }
+        return out;
+    }
+
+    /** 把当前查询结果固化成抽取快照，之后查询不再打源库。 */
+    public Dataset extract(Long datasetId) {
+        Dataset ds = datasetMapper.selectById(datasetId);
+        if (ds == null) throw new BizException("数据集不存在");
+        Map<String, Object> existing = readConfig(ds);
+        String original = existing.get("originalType") == null
+                ? ("extract".equalsIgnoreCase(ds.getType()) ? "sql" : (ds.getType() == null ? "sql" : ds.getType()))
+                : String.valueOf(existing.get("originalType"));
+        List<Map<String, Object>> rows = "extract".equalsIgnoreCase(ds.getType()) ? runConfigData(ds) : query(ds, new HashMap<>());
+        Map<String, Object> cfg = new LinkedHashMap<>();
+        cfg.put("originalType", original);
+        cfg.put("data", rows);
+        try {
+            ds.setConfigJson(om.writeValueAsString(cfg));
+        } catch (Exception e) {
+            throw new BizException("抽取失败");
+        }
+        ds.setType("extract");
+        datasetMapper.updateById(ds);
+        clearCache(datasetId);
+        return ds;
+    }
+
+    public Dataset direct(Long datasetId) {
+        Dataset ds = datasetMapper.selectById(datasetId);
+        if (ds == null) throw new BizException("数据集不存在");
+        Map<String, Object> cfg = readConfig(ds);
+        Object original = cfg.get("originalType");
+        ds.setType(original == null ? "sql" : String.valueOf(original));
+        datasetMapper.updateById(ds);
+        clearCache(datasetId);
+        return ds;
+    }
+
+    public int warmup() {
+        int n = 0;
+        for (Dataset ds : datasetMapper.selectList(null)) {
+            try {
+                query(ds, new HashMap<>());
+                n++;
+            } catch (Exception e) {
+                log.warn("[预热] 数据集 {} 跳过: {}", ds.getId(), e.getMessage());
+            }
+        }
+        return n;
     }
 
     /**

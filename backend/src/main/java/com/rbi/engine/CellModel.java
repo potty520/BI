@@ -20,6 +20,8 @@ public class CellModel {
     private String expand = "none";
     /** 父格引用，如 A3；为空表示不受父格约束 */
     private String parent = "";
+    /** 单元格单独绑定的数据集；为空则用报表主数据集 */
+    private Long datasetId;
     /** 聚合方式（当作为被汇总单元格）: SUM/AVG/COUNT/MAX/MIN/NONE */
     private String agg = "NONE";
     /** 样式 */
@@ -42,6 +44,8 @@ public class CellModel {
     public void setExpand(String expand) { this.expand = expand; }
     public String getParent() { return parent == null ? "" : parent; }
     public void setParent(String parent) { this.parent = parent; }
+    public Long getDatasetId() { return datasetId; }
+    public void setDatasetId(Long datasetId) { this.datasetId = datasetId; }
     public String getAgg() { return agg == null ? "NONE" : agg; }
     public void setAgg(String agg) { this.agg = agg; }
     public Map<String, Object> getStyle() { return style == null ? (style = new LinkedHashMap<>()) : style; }

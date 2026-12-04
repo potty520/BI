@@ -46,7 +46,13 @@ public class DbInitializer implements ApplicationRunner {
             {"rbi_schedule", "locked_until", "TIMESTAMP NULL"},
             {"rbi_schedule", "retry_count", "INT DEFAULT 0"},
             {"rbi_schedule", "max_retries", "INT DEFAULT 3"},
-            {"rbi_schedule", "last_error", "VARCHAR(512)"}
+            {"rbi_schedule", "last_error", "VARCHAR(512)"},
+            {"rbi_schedule", "condition_expr", "VARCHAR(64)"},
+            {"rbi_schedule", "ftp_host", "VARCHAR(128)"},
+            {"rbi_schedule", "ftp_port", "INT"},
+            {"rbi_schedule", "ftp_user", "VARCHAR(64)"},
+            {"rbi_schedule", "ftp_password", "VARCHAR(128)"},
+            {"rbi_schedule", "ftp_path", "VARCHAR(256)"}
     };
 
     private final DataSource dataSource;
@@ -74,6 +80,15 @@ public class DbInitializer implements ApplicationRunner {
             }
         } catch (Exception e) {
             log.warn("[迁移] 结构检查失败（如为新库可忽略）: {}", e.getMessage());
+        }
+    }
+
+    private boolean tableExists(Connection conn, String table) throws SQLException {
+        try (ResultSet rs = conn.getMetaData().getTables(null, null, table, new String[]{"TABLE"})) {
+            if (rs.next()) return true;
+        }
+        try (ResultSet rs = conn.getMetaData().getTables(null, null, table.toUpperCase(), new String[]{"TABLE"})) {
+            return rs.next();
         }
     }
 
@@ -110,18 +125,21 @@ public class DbInitializer implements ApplicationRunner {
         try {
             Class.forName(test.getDriver());
             try (Connection conn = java.sql.DriverManager.getConnection(test.url(), test.username(), test.password())) {
-                boolean exists = false;
-                try (ResultSet rs = conn.getMetaData().getTables(null, null, "demo_sales", new String[]{"TABLE"})) {
-                    exists = rs.next();
+                boolean sales = tableExists(conn, "demo_sales");
+                boolean orders = tableExists(conn, "demo_order");
+                if (!sales) {
+                    log.info("[测试库] 初始化 demo_sales -> {}", test.url());
+                    execScript(conn, read("db/testdb_schema.sql"));
+                    execScript(conn, read("db/testdb_data.sql"));
                 }
-                if (exists) {
-                    log.info("[测试库] demo_sales 已存在，跳过初始化");
-                    return;
+                if (!orders) {
+                    log.info("[测试库] 初始化订单星型模型 demo_order -> {}", test.url());
+                    execScript(conn, read("db/testdb_schema.sql"));
+                    execScript(conn, read("db/testdb_complex.sql"));
                 }
-                log.info("[测试库] 初始化 demo_sales 表与演示数据 -> {}", test.url());
-                execScript(conn, read("db/testdb_schema.sql"));
-                execScript(conn, read("db/testdb_data.sql"));
-                log.info("[测试库] 初始化完成");
+                if (sales && orders) {
+                    log.info("[测试库] 演示表已存在，跳过初始化");
+                }
             }
         } catch (Exception e) {
             log.error("[测试库] 初始化失败（不影响平台启动，但演示数据不可用）", e);

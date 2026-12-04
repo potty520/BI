@@ -5,7 +5,9 @@ import com.rbi.common.BizException;
 import com.rbi.config.DataSourceProvider;
 import com.rbi.datasource.JdbcExecutor;
 import com.rbi.entity.FormDef;
+import com.rbi.entity.FormEntry;
 import com.rbi.mapper.FormDefMapper;
+import com.rbi.mapper.FormEntryMapper;
 import com.rbi.security.AuthContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +36,7 @@ public class FormService {
     private static final String IDENT = "[a-zA-Z_][a-zA-Z0-9_]*";
 
     private final FormDefMapper formMapper;
+    private final FormEntryMapper entryMapper;
     private final JdbcExecutor jdbc;
     private final DataSourceProvider testDb;
     private final ObjectMapper om = new ObjectMapper();
@@ -186,5 +189,90 @@ public class FormService {
         resp.put("rows", rows);
         resp.put("total", rows.size());
         return resp;
+    }
+
+    public FormEntry saveEntry(Long formId, String status, String payload, String remark) {
+        FormDef form = formMapper.selectById(formId);
+        if (form == null) throw new BizException("表单不存在");
+        FormEntry entry = new FormEntry();
+        entry.setFormId(formId);
+        entry.setStatus(status == null ? "draft" : status);
+        entry.setPayloadJson(payload == null ? "[]" : payload);
+        entry.setSubmitter(AuthContext.usernameOrSystem());
+        entry.setRemark(remark);
+        entry.setCreateTime(new java.util.Date());
+        entryMapper.insert(entry);
+        return entry;
+    }
+
+    public java.util.List<FormEntry> entries(Long formId) {
+        com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FormEntry> w =
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
+        w.eq(FormEntry::getFormId, formId).orderByDesc(FormEntry::getId);
+        return entryMapper.selectList(w);
+    }
+
+    public FormEntry review(Long entryId, String status, String remark) {
+        FormEntry entry = entryMapper.selectById(entryId);
+        if (entry == null) throw new BizException("填报记录不存在");
+        if (!"approved".equals(status) && !"rejected".equals(status)) throw new BizException("审核状态只能是通过或驳回");
+        entry.setStatus(status);
+        entry.setReviewer(AuthContext.usernameOrSystem());
+        entry.setRemark(remark);
+        entryMapper.updateById(entry);
+        return entry;
+    }
+
+    /** 把 Excel 首行当表头，按字段名或中文标签匹配后走原有校验入库。 */
+    public Map<String, Object> importExcel(Long formId, byte[] bytes) {
+        FormDef form = formMapper.selectById(formId);
+        if (form == null) throw new BizException("表单不存在");
+        java.util.List<java.util.Map<String, Object>> fields;
+        try {
+            fields = om.readValue(form.getFieldsJson(), java.util.List.class);
+        } catch (Exception e) {
+            throw new BizException("表单字段定义解析失败");
+        }
+        java.util.Map<String, String> headerToField = new java.util.LinkedHashMap<>();
+        for (java.util.Map<String, Object> f : fields) {
+            headerToField.put(String.valueOf(f.get("field")), String.valueOf(f.get("field")));
+            if (f.get("label") != null) headerToField.put(String.valueOf(f.get("label")), String.valueOf(f.get("field")));
+        }
+        java.util.List<java.util.Map<String, Object>> records = new java.util.ArrayList<>();
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
+            org.apache.poi.ss.usermodel.Sheet sheet = wb.getSheetAt(0);
+            org.apache.poi.ss.usermodel.Row header = sheet.getRow(0);
+            if (header == null) throw new BizException("Excel 没有表头");
+            java.util.List<String> cols = new java.util.ArrayList<>();
+            for (int c = 0; c < header.getLastCellNum(); c++) {
+                String name = header.getCell(c) == null ? "" : header.getCell(c).toString().trim();
+                cols.add(headerToField.getOrDefault(name, name));
+            }
+            for (int r = 1; r <= sheet.getLastRowNum(); r++) {
+                org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+                if (row == null) continue;
+                java.util.Map<String, Object> rec = new java.util.LinkedHashMap<>();
+                boolean empty = true;
+                for (int c = 0; c < cols.size(); c++) {
+                    org.apache.poi.ss.usermodel.Cell cell = row.getCell(c);
+                    String text = cell == null ? "" : cell.toString().trim();
+                    if (!text.isEmpty()) empty = false;
+                    rec.put(cols.get(c), text);
+                }
+                if (!empty) records.add(rec);
+            }
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BizException("Excel 解析失败: " + e.getMessage());
+        }
+        Map<String, Object> saved = submit(formId, records, "insert");
+        saveEntry(formId, "submitted", toJson(records), "Excel 导入");
+        return saved;
+    }
+
+    private String toJson(Object value) {
+        try { return om.writeValueAsString(value); }
+        catch (Exception e) { return "[]"; }
     }
 }

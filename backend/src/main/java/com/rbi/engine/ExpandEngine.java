@@ -75,8 +75,14 @@ public class ExpandEngine {
     private Map<String,CellModel> byRef;
     private Result result;
     private List<Map<String,Object>> allRows;
+    private Map<Long, List<Map<String,Object>>> extras = new HashMap<>();
 
     public Result expand(LayoutModel layout, List<Map<String,Object>> dataSet) {
+        return expand(layout, dataSet, null);
+    }
+
+    public Result expand(LayoutModel layout, List<Map<String,Object>> dataSet, Map<Long, List<Map<String,Object>>> extraDatasets) {
+        extras = extraDatasets == null ? new HashMap<>() : extraDatasets;
         result = new Result();
         allRows = dataSet == null ? new ArrayList<>() : dataSet;
         if (layout == null || layout.getCells().isEmpty()) { result.rows=1; result.cols=1; return result; }
@@ -103,13 +109,20 @@ public class ExpandEngine {
         }
         // 网格尺寸：实际渲染范围 与 设计预留 取较大
         for (RenderCell rc : result.cells.values()) { maxR=Math.max(maxR,rc.row+1); maxC=Math.max(maxC,rc.col+1); }
-        result.rows = Math.min(Math.max(maxR,1), 300);
-        result.cols = Math.min(Math.max(maxC,1), 80);
+        result.rows = Math.min(Math.max(maxR,1), 2000);
+        result.cols = Math.min(Math.max(maxC,1), 160);
         return result;
     }
 
     /** 递归展开节点：在 (row,col) 起点、数据 data 上下文内展开，parentInst 为父实例 */
     private void expandNode(CellModel cell, int row, int col, List<Map<String,Object>> data, CellInstance parentInst) {
+        if (cell.getDatasetId() != null && extras.containsKey(cell.getDatasetId())) {
+            data = extras.get(cell.getDatasetId());
+        }
+        String filter = cell.getStyle().get("filter") == null ? "" : String.valueOf(cell.getStyle().get("filter")).trim();
+        if (!filter.isEmpty() && cell.getField() != null && !cell.getField().isEmpty()) {
+            data = filterByField(data, cell.getField(), filter);
+        }
         String ref = cell.getRef().toUpperCase();
         List<CellModel> children = childrenMap.getOrDefault(ref, new ArrayList<>());
         String type = cell.getType()==null?"text":cell.getType();
@@ -117,7 +130,7 @@ public class ExpandEngine {
 
         if ("dataset".equals(type) && "v".equals(expand)) {
             // 纵向扩展：字段去重值向下铺开，每个值被其子格撑开若干行
-            List<Object> values = distinct(data, cell.getField());
+            List<Object> values = sortValues(distinct(data, cell.getField()), cell.getStyle().get("sort"));
             if (values.isEmpty()) values = Collections.singletonList("");
             int r = row;
             for (Object v : values) {
@@ -138,7 +151,7 @@ public class ExpandEngine {
             }
         } else if ("dataset".equals(type) && "h".equals(expand)) {
             // 横向扩展：字段去重值向右铺开
-            List<Object> values = distinct(data, cell.getField());
+            List<Object> values = sortValues(distinct(data, cell.getField()), cell.getStyle().get("sort"));
             if (values.isEmpty()) values = Collections.singletonList("");
             int c = col;
             for (Object v : values) {
@@ -212,7 +225,7 @@ public class ExpandEngine {
 
     /** 落格：写入渲染结果（含样式与数值格式） */
     private void put(int row, int col, Object value, CellModel cell, List<Map<String,Object>> rowData) {
-        if (row<0 || col<0 || row>=300 || col>=80) return;
+        if (row<0 || col<0 || row>=2000 || col>=160) return;
         RenderCell rc = new RenderCell(row, col, value, cell);
         rc.style = new LinkedHashMap<>(cell.getStyle());
         rc.colspan = cell.getColspan(); rc.rowspan = cell.getRowspan();
@@ -235,5 +248,13 @@ public class ExpandEngine {
             if (Objects.equals(String.valueOf(v), String.valueOf(value))) out.add(r);
         }
         return out;
+    }
+
+    private List<Object> sortValues(List<Object> values, Object sort) {
+        if (sort == null || String.valueOf(sort).isEmpty() || "none".equalsIgnoreCase(String.valueOf(sort))) return values;
+        List<Object> copy = new ArrayList<>(values);
+        copy.sort((a, b) -> String.valueOf(a).compareTo(String.valueOf(b)));
+        if ("desc".equalsIgnoreCase(String.valueOf(sort))) java.util.Collections.reverse(copy);
+        return copy;
     }
 }
