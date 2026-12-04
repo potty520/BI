@@ -9,6 +9,11 @@ import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFCellStyle;
 import org.apache.poi.xssf.usermodel.XSSFColor;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.poi.xwpf.usermodel.XWPFRun;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableRow;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -179,6 +184,40 @@ public class ExportService {
         if (o == null) return false;
         if (o instanceof Boolean) return (Boolean) o;
         return "true".equalsIgnoreCase(String.valueOf(o));
+    }
+
+    /** 报表导出为 Word：按渲染网格写成表格，页尾带水印。 */
+    public byte[] reportToDocx(Long reportId, Map<String, Object> params, String watermark) {
+        ExpandEngine.Result result = reportService.render(reportId, params);
+        List<List<Map<String, Object>>> matrix = result.toMatrix();
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            int cols = Math.max(result.cols, 1);
+            if (!matrix.isEmpty()) {
+                XWPFTable table = doc.createTable(matrix.size(), cols);
+                for (int r = 0; r < matrix.size(); r++) {
+                    List<Map<String, Object>> line = matrix.get(r);
+                    XWPFTableRow row = table.getRow(r);
+                    for (int c = 0; c < cols; c++) {
+                        Map<String, Object> cell = c < line.size() ? line.get(c) : null;
+                        Object v = cell == null ? null : cell.get("value");
+                        row.getCell(c).setText(v == null ? "" : String.valueOf(v));
+                    }
+                }
+            }
+            if (watermark != null && !watermark.isBlank()) {
+                XWPFParagraph p = doc.createParagraph();
+                XWPFRun run = p.createRun();
+                run.setItalic(true);
+                run.setFontSize(9);
+                run.setText(watermark);
+            }
+            doc.write(out);
+            return out.toByteArray();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Word 导出失败: " + e.getMessage(), e);
+        }
     }
 
     private int toInt(Object o, int def) {

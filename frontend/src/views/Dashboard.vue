@@ -3,20 +3,31 @@
     <div class="page-card">
       <div class="page-header">
         <div><h3 class="page-title">仪表板大屏</h3>
-          <div class="page-desc">可按日期和大区筛选，也可按数据形状自动匹配图形。点地图上的省会下钻到城市</div></div>
-        <div class="toolbar">
+          <div class="page-desc">可按动态时间看同比环比，按配置的层级下钻，并把当前条件带到报表</div></div>
+        <div class="toolbar" style="flex-wrap:wrap">
+          <el-select v-model="timePreset" style="width:118px" @change="onPreset">
+            <el-option label="自定义" value="custom"/>
+            <el-option label="近7天" value="d7"/>
+            <el-option label="近30天" value="d30"/>
+            <el-option label="本月" value="month"/>
+            <el-option label="上月" value="lastMonth"/>
+            <el-option label="本季" value="quarter"/>
+            <el-option label="年初至今" value="ytd"/>
+          </el-select>
           <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" style="width:260px" @change="onDate" />
           <el-select v-model="region" clearable placeholder="联动筛选：大区" style="width:160px" @change="renderAll">
             <el-option v-for="r in ['华北','华东','华南','西北','西南']" :key="r" :label="r" :value="r"/>
           </el-select>
-          <el-tag v-if="drillProvince" closable effect="plain" @close="backNation">省份：{{ drillProvince }}</el-tag>
+          <el-input v-model="drillPathText" placeholder="钻取层级 province,city" style="width:210px" @change="stampDrill" />
+          <el-tag v-for="(step,i) in drillStack" :key="step.dim+i" closable effect="plain" @close="popDrill(i)">{{ step.dim }}：{{ step.value }}</el-tag>
+          <el-tag v-if="drillProvince && !drillStack.some(s=>s.dim==='province')" closable effect="plain" @close="backNation">省份：{{ drillProvince }}</el-tag>
           <el-tag v-if="link && link.dim==='city'" closable effect="plain" @close="clearCity">城市：{{ link.value }}</el-tag>
           <el-tag v-else-if="link && link.dim!=='province'" closable effect="plain" @close="clearLink">联动：{{ link.value }}</el-tag>
           <el-radio-group v-model="tab" @change="renderAll">
             <el-radio-button value="经营">经营</el-radio-button>
             <el-radio-button value="结构">结构</el-radio-button>
           </el-radio-group>
-          <el-button @click="jumpReport">跳转报表</el-button>
+          <el-button @click="openJump">跳转报表</el-button>
           <el-select v-model="currentId" style="width:180px" @change="loadLayout"><el-option v-for="d in dashboards" :key="d.id" :label="d.name" :value="d.id"/></el-select>
           <el-button @click="gridSnap=!gridSnap"><el-icon><Grid /></el-icon>网格吸附 {{ gridSnap?'开':'关' }}</el-button>
           <el-button @click="openAdd"><el-icon><Plus /></el-icon>添加卡片</el-button>
@@ -25,7 +36,7 @@
         </div>
       </div>
       <el-alert type="info" :closable="false" style="margin-bottom:12px">
-        拖动卡片后其他卡片自动避让换行并自动保存。右上角仍可手改样式。「按数据匹配」会按维度和分类个数改图形，指标卡保持合计。点省份下钻到城市。改样式、添加或移除后要点「保存布局」。
+        选动态时间后，指标卡显示同比和环比。钻取层级用逗号分隔字段名，点到和当前层级同名字段的图会下钻。跳转报表会带上日期、大区和已钻取的值。改样式、添加或移除后要点「保存布局」。
       </el-alert>
     </div>
 
@@ -40,7 +51,10 @@
           </el-select>
           <el-button class="del-btn" text @mousedown.stop @click.stop="removeCard(item)" title="移除卡片"><el-icon><Close /></el-icon></el-button>
         </div>
-        <div v-if="item.chartType==='kpi'" class="kpi">{{ kpiOf(item) }}</div>
+        <div v-if="item.chartType==='kpi'" class="kpi-wrap">
+          <div class="kpi">{{ kpiOf(item) }}</div>
+          <div v-if="kpiCompare[item.id]" class="kpi-sub">同比 {{ fmtPct(kpiCompare[item.id].yoy) }} · 环比 {{ fmtPct(kpiCompare[item.id].mom) }}</div>
+        </div>
         <div v-else :ref="el=>setChartRef(el,item.id)" class="dash-chart"></div>
         <div class="resize-r" title="调整宽度" @mousedown="startResize($event,item,'x')"></div>
         <div class="resize-b" title="调整高度" @mousedown="startResize($event,item,'y')"></div>
@@ -67,11 +81,28 @@
         <el-button type="primary" @click="confirmAdd">放入当前页</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="jumpOpen" title="带着当前条件打开报表" width="460px">
+      <el-form label-width="88px">
+        <el-form-item label="报表">
+          <el-select v-model="jumpReportId" style="width:100%">
+            <el-option v-for="r in reportList" :key="r.id" :label="r.name" :value="r.id"/>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="将带上">
+          <div class="hint">{{ jumpHint }}</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="jumpOpen=false">取消</el-button>
+        <el-button type="primary" @click="confirmJump">打开</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Grid, DocumentChecked, Plus, Close } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
@@ -89,6 +120,13 @@ const chartTypes=ref({})
 const drag=ref(null)
 const region=ref('')
 const dateRange=ref([])
+const timePreset=ref('custom')
+const drillPathText=ref('province,city')
+const drillStack=ref([])
+const kpiCompare=ref({})
+const jumpOpen=ref(false)
+const jumpReportId=ref(null)
+const reportList=ref([])
 const drillProvince=ref('')
 const drillSourceId=ref('')
 const tab=ref('经营')
@@ -98,7 +136,103 @@ const charts=ref([])
 const addOpen=ref(false)
 const addForm=ref({chartId:null,title:'',chartType:'bar'})
 function setChartRef(el,id){ if(el) chartEls[id]=el }
-function jumpReport(){ router.push('/reports') }
+function pad(n){ return String(n).padStart(2,'0') }
+function ymd(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()) }
+function parseYmd(s){ const [y,m,d]=s.split('-').map(Number); return new Date(y, m-1, d) }
+function addDays(s, n){ const d=parseYmd(s); d.setDate(d.getDate()+n); return ymd(d) }
+function addYears(s, n){ const d=parseYmd(s); d.setFullYear(d.getFullYear()+n); return ymd(d) }
+function rangeOf(preset){
+  const now=new Date()
+  const today=ymd(now)
+  if(preset==='d7') return [addDays(today,-6), today]
+  if(preset==='d30') return [addDays(today,-29), today]
+  if(preset==='month') return [ymd(new Date(now.getFullYear(), now.getMonth(), 1)), today]
+  if(preset==='lastMonth'){
+    const start=new Date(now.getFullYear(), now.getMonth()-1, 1)
+    const end=new Date(now.getFullYear(), now.getMonth(), 0)
+    return [ymd(start), ymd(end)]
+  }
+  if(preset==='quarter'){
+    const q=Math.floor(now.getMonth()/3)*3
+    return [ymd(new Date(now.getFullYear(), q, 1)), today]
+  }
+  if(preset==='ytd') return [now.getFullYear()+'-01-01', today]
+  return []
+}
+function shiftYear(range){ return [addYears(range[0], -1), addYears(range[1], -1)] }
+function shiftPrev(range){
+  const days=Math.round((parseYmd(range[1])-parseYmd(range[0]))/86400000)+1
+  const end=addDays(range[0], -1)
+  return [addDays(end, -(days-1)), end]
+}
+function pct(cur, prev){
+  const p=Number(prev)
+  if(!p) return null
+  return Math.round((Number(cur)-p)/p*1000)/10
+}
+function fmtPct(v){ if(v==null || Number.isNaN(Number(v))) return '—'; const n=Number(v); return (n>0?'+':'')+n.toFixed(1)+'%' }
+function drillPath(){
+  return String(drillPathText.value||'').split(/[,，>\s]+/).map(s=>s.trim()).filter(s=>/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s))
+}
+function stampDrill(){ const text=drillPathText.value.trim(); for(const item of layout.value) item.drillPath=text }
+function onPreset(key){
+  timePreset.value = key
+  dateRange.value = key==='custom' ? [] : rangeOf(key)
+  renderAll()
+}
+function onDate(val){
+  dateRange.value = val || []
+  const expected = timePreset.value==='custom' ? null : rangeOf(timePreset.value)
+  if(!expected || !val || val[0]!==expected[0] || val[1]!==expected[1]) timePreset.value='custom'
+  renderAll()
+}
+function popDrill(index){
+  drillStack.value=drillStack.value.slice(0, index)
+  const province=drillStack.value.find(s=>s.dim==='province')
+  drillProvince.value=province?province.value:''
+  if(!drillProvince.value) drillSourceId.value=''
+  renderAll()
+}
+function jumpParams(){
+  const q={}
+  if(dateRange.value && dateRange.value.length===2){ q.startDate=dateRange.value[0]; q.endDate=dateRange.value[1] }
+  if(region.value) q.region=region.value
+  if(drillProvince.value) q.province=drillProvince.value
+  for(const step of drillStack.value) q[step.dim]=step.value
+  if(link.value && link.value.dim==='city') q.city=link.value.value
+  return q
+}
+const jumpHint=computed(()=>{
+  const q=jumpParams()
+  const text=Object.entries(q).map(([k,v])=>k+'='+v).join('，')
+  return text || '当前没有筛选条件'
+})
+async function openJump(){
+  reportList.value=(await api.reports()).data||[]
+  jumpReportId.value=reportList.value[0]?.id||null
+  jumpOpen.value=true
+}
+function confirmJump(){
+  if(!jumpReportId.value){ ElMessage.warning('先选择一张报表'); return }
+  jumpOpen.value=false
+  router.push({ path:'/reports', query:{ id:jumpReportId.value, ...jumpParams() } })
+}
+function onChartClick(item, name){
+  if(!name) return
+  const path=drillPath()
+  const depth=drillStack.value.length
+  const expect=path[depth]
+  const dimNow=item.chartType==='map'
+    ? (drillProvince.value?'city':'province')
+    : (depth && drillStack.value[depth-1].sourceId===item.id && expect ? expect : chartDim(item.chartId))
+  if(expect && dimNow===expect && depth<path.length){
+    drillStack.value=[...drillStack.value, {dim:expect, value:String(name), sourceId:item.id}]
+    if(expect==='province'){ drillProvince.value=String(name); drillSourceId.value=item.id }
+    renderAll()
+    return
+  }
+  setLink(item, dimNow, name)
+}
 function chartDim(chartId){
   const chart=charts.value.find(c=>c.id===chartId)
   try{ return JSON.parse(chart?.configJson||'{}').dim || 'region' }catch(e){ return 'region' }
@@ -110,10 +244,10 @@ function setLink(item, dim, value){
   renderAll()
 }
 function clearLink(){ link.value=null; renderAll() }
-function onDate(val){ dateRange.value = val || []; renderAll() }
 function backNation(){
   drillProvince.value=''
   drillSourceId.value=''
+  drillStack.value=drillStack.value.filter(s=>s.dim!=='province' && s.dim!=='city')
   if(link.value && (link.value.dim==='province' || link.value.dim==='city')) link.value=null
   renderAll()
 }
@@ -129,13 +263,17 @@ function onMapClick(item, p){
     if(!provinceAdcode(province)) return
     drillProvince.value=province
     drillSourceId.value=item.id
+    drillStack.value=[{dim:'province', value:province, sourceId:item.id}]
     link.value={sourceId:item.id, dim:'province', value:province}
   }else{
     const city=fromCityMapName(p.name)
     if(!city) return
+    const base=drillStack.value.filter(s=>s.dim!=='city')
     if(link.value && link.value.dim==='city' && link.value.value===city){
+      drillStack.value=base
       link.value={sourceId:item.id, dim:'province', value:drillProvince.value}
     }else{
+      drillStack.value=[...base, {dim:'city', value:city, sourceId:item.id}]
       link.value={sourceId:item.id, dim:'city', value:city}
     }
   }
@@ -164,8 +302,11 @@ async function loadLayout(){
   let arr=defaultLayout()
   try{ const parsed=JSON.parse(d?.layoutJson||'null'); if(Array.isArray(parsed)&&parsed.length) arr=parsed }catch(e){}
   for (const item of arr) ensureChartType(item)
+  const savedPath=arr.find(i=>i.drillPath)
+  if(savedPath) drillPathText.value=savedPath.drillPath
   drillProvince.value=''
   drillSourceId.value=''
+  drillStack.value=[]
   link.value=null
   layout.value=arr
   await nextTick()
@@ -180,6 +321,22 @@ function queryBody(item){
   }
   if(region.value) body.filters.region=region.value
   if(drillProvince.value && item.chartType!=='map') body.filters.province=drillProvince.value
+  const path=drillPath()
+  const depth=drillStack.value.length
+  for(const step of drillStack.value){
+    const last=step===drillStack.value[depth-1]
+    if(last && step.sourceId===item.id) continue
+    if(item.chartType==='map' && (step.dim==='province' || step.dim==='city')) continue
+    body.filters[step.dim]=step.value
+  }
+  if(path.length && depth<path.length){
+    const last=depth?drillStack.value[depth-1]:null
+    if(last && last.sourceId===item.id && item.chartType!=='map'){
+      body.drillDim=path[depth]
+      body.parentDim=last.dim
+      body.parentValue=last.value
+    }
+  }
   const linked=link.value && link.value.sourceId!==item.id
   if(linked) body.filters[link.value.dim]=link.value.value
   if(item.chartType==='map'){
@@ -226,7 +383,15 @@ async function renderAll(){
     const data=(await api.chartData(item.chartId, body)).data || []
     const selected=link.value && link.value.sourceId===item.id ? link.value.value : ''
     if(item.chartType==='kpi'){
-      kpiMap.value={...kpiMap.value, [item.id]:data.reduce((s,d)=>s+Number(d.value||0),0).toFixed(0)}
+      const cur=data.reduce((s,d)=>s+Number(d.value||0),0)
+      kpiMap.value={...kpiMap.value, [item.id]:cur.toFixed(0)}
+      if(dateRange.value && dateRange.value.length===2){
+        const yoy=await sumRange(item, shiftYear(dateRange.value))
+        const mom=await sumRange(item, shiftPrev(dateRange.value))
+        kpiCompare.value={...kpiCompare.value, [item.id]:{yoy:pct(cur,yoy), mom:pct(cur,mom)}}
+      }else{
+        const next={...kpiCompare.value}; delete next[item.id]; kpiCompare.value=next
+      }
       continue
     }
     if(item.chartType==='map'){
@@ -252,7 +417,7 @@ async function renderAll(){
     if(inst && inst.getDom()!==el){ inst.dispose(); chartROs[item.id]?.disconnect(); inst=null }
     if(!inst){
       inst=echarts.init(el); chartInstances[item.id]=inst
-      inst.on('click', p => { if(p && p.name) setLink(item, chartDim(item.chartId), p.name) })
+      inst.on('click', p => { if(p && p.name) onChartClick(item, p.name) })
       chartROs[item.id]?.disconnect()
       chartROs[item.id]=new ResizeObserver(()=>inst.resize())
       chartROs[item.id].observe(el)
@@ -493,9 +658,20 @@ function onUp(){
   reflow()
   saveLayout(true)
 }
+async function sumRange(item, range){
+  const body=queryBody(item)
+  body.startDate=range[0]
+  body.endDate=range[1]
+  const data=(await api.chartData(item.chartId, body)).data||[]
+  return data.reduce((s,d)=>s+Number(d.value||0),0)
+}
 async function saveLayout(silent=false){
   saving.value=true
-  try{ await api.saveDashboard({id:currentId.value,name:dashboards.value.find(x=>x.id===currentId.value)?.name||'驾驶舱',layoutJson:JSON.stringify(layout.value),background:'#0f172a'}); if(!silent) ElMessage.success('布局已保存') }
+  try{
+    stampDrill()
+    await api.saveDashboard({id:currentId.value,name:dashboards.value.find(x=>x.id===currentId.value)?.name||'驾驶舱',layoutJson:JSON.stringify(layout.value),background:'#0f172a'})
+    if(!silent) ElMessage.success('布局已保存')
+  }
   finally{ saving.value=false }
 }
 function onWinResize(){ for(const k in chartInstances) chartInstances[k].resize() }
@@ -543,7 +719,9 @@ onMounted(async()=>{ charts.value=(await api.charts()).data||[]; await loadDashb
 .style-select{width:92px;flex:none}
 .style-select :deep(.el-select__wrapper){background:rgba(15,23,42,.55);box-shadow:none}
 .dash-chart{flex:1;min-height:0;padding:2px 4px 4px}
-.kpi{flex:1;display:flex;align-items:center;justify-content:center;color:#f8fafc;font-size:28px;font-weight:700}
+.kpi-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.kpi{display:flex;align-items:center;justify-content:center;color:#f8fafc;font-size:28px;font-weight:700}
+.kpi-sub{color:#94a3b8;font-size:12px}
 .resize-r{position:absolute;right:0;top:0;bottom:12px;width:8px;cursor:ew-resize;z-index:3}
 .resize-b{position:absolute;left:0;right:12px;bottom:0;height:8px;cursor:ns-resize;z-index:3}
 .resize-handle{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;z-index:4;background:linear-gradient(135deg,transparent 50%,#38bdf8 50%,#38bdf8 70%,transparent 70%);opacity:.6}

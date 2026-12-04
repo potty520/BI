@@ -16,15 +16,15 @@
 | 模块 | 功能 | 实现位置 |
 | --- | --- | --- |
 | M01 数据源接入 | JDBC 多驱动 + 连接测试 + 密码加密 + 文件/**HTTP API 数据集（主机白名单防 SSRF）** | `Datasource.vue` / `JdbcExecutor` / `SqlSafeBuilder` |
-| M02 数据集管理 | SQL 数据集 + `${param}` 安全占位符 + 可视化/文件 + 缓存 + 字段推断 | `Dataset.vue` / `DatasetQueryService` |
-| **M03 报表设计器** | **类 Excel 画布 + 单元格扩展引擎（父格/纵横扩展）+ 公式引擎 + 三预览 + 版本回滚** | `Designer.vue` / `ExpandEngine` / `FormulaEngine` |
+| M02 数据集管理 | SQL 数据集 + `${param}` 安全占位符 + 多表关联 + 抽取快照 + 可视化/文件 + 缓存 + 字段推断 | `Dataset.vue` / `DatasetQueryService` |
+| **M03 报表设计器** | **类 Excel 画布 + 单元格扩展引擎（父格/纵横扩展）+ 公式引擎 + 三预览 + 版本回滚 + 套打边距/毫米偏移** | `Designer.vue` / `ExpandEngine` / `FormulaEngine` |
 | M04 参数与查询 | 文本框/下拉/多选/日期/树 + 参数联动 + 注入查询 | `Params.vue` / `SqlSafeBuilder` |
-| M05 可视化图表 | 12 种 ECharts 图表 + 维度度量绑定 + 大屏自由拖拽 | `Charts.vue` / `Dashboard.vue` |
-| M06 数据填报 | 表单设计 + 必填/类型/范围/正则校验 + **PreparedStatement 参数化**事务批量入库 + 暂存 | `FormFill.vue` / `FormService` |
+| M05 可视化图表 | 12 种 ECharts 图表 + 动态时间/同比环比 + 可配置钻取 + 带条件跳转报表 + 大屏自由拖拽 | `Charts.vue` / `Dashboard.vue` |
+| M06 数据填报 | 草稿 / 提交审核 / 通过后入库 / 驳回再交 + **PreparedStatement 参数化**事务批量入库 | `FormFill.vue` / `FormService` |
 | M07 自助分析 | 拖拽维度度量 + 聚合**下推 SQL**（可回退内存）+ 过滤排序 + 占比/累计/排名 + 配置转可执行 SQL | `Analysis.vue` / `AnalysisService` |
 | M08 指标管理 | 原子/派生指标 + 统一口径 + 血缘 | `Metrics.vue` |
 | M09 平台管理 | 用户/角色 RBAC（**接口级强制鉴权 + 登录限流 + 审计日志 + 账号自助 + 找回密码**）+ **资源/行级/列级三重权限与脱敏** + 目录树 + **真实执行的定时调度（邮件推送、多节点租约、失败重试与告警）** + 操作日志 | `Users.vue` / `Directory.vue` / `Schedule.vue` / `Logs.vue` |
-| M10 部署运维 | 单 Jar + 健康检查接口 + JVM/节点监控 + **报表 Excel/PDF（分页、重复表头、页脚页码）、数据集 CSV 导出** | `Ops.vue` / `AdminController` |
+| M10 部署运维 | 单 Jar + 健康检查接口 + JVM/节点监控 + **报表 Excel/PDF/Word 导出**、数据集 CSV 导出 | `Ops.vue` / `AdminController` |
 
 ## 安全与权限（v1.1 加固）
 
@@ -180,10 +180,18 @@ cd frontend && npm run dev
 - 国产数据库驱动（达梦/金仓/GaussDB）需将对应厂商的 JDBC 驱动 jar 加入 `pom.xml`，在数据源管理页配置驱动类名与 JDBC URL 即可连接。
 - 验证报告：`docs/远程部署验证报告.html`（含 23 项 API 验证结果与浏览器实测截图，为 v1.0 演示验证；v1.1 的鉴权与安全用例见 `docs/smoke-test.ps1`）。
 - 可用性说明：`docs/可用性说明.md`——现在能做什么、不能做什么、上线前 checklist 与已知盲区。
-- 操作手册：`docs/操作手册.md`——环境准备、部署（含 systemd/Nginx/worker）、配置全表、功能操作、权限配置、调度、排障、上线检查单、回归脚本。
+- 操作手册：`docs/操作手册.md`——环境准备、部署（含 systemd/Nginx/worker）、配置全表、功能操作、权限配置、调度、排障、上线检查单、回归脚本。图文步骤见 `docs/操作手册.docx`。
 - 冒烟脚本：`docs/smoke-test.ps1`（32）、`docs/smoke-test-v12.ps1`（38）、`docs/smoke-test-v13.ps1`（42）、`docs/smoke-test-v14.ps1`（41）、`docs/smoke-test-v15.ps1`（37）、`docs/smoke-test-worker.ps1`（9，双进程调度验证）；夹具：`dev-smtp-sink.js`、`dev-http-fixture.js`、`dev-oidc-fixture.js`。
 
 ## 变更记录
+
+### v1.7（同比环比、可配置钻取、填报审核、抽取快照、套打对位）
+
+- 仪表板增加动态时间（近 7 天 / 近 30 天 / 本月 / 上月 / 本季 / 年初至今）。选定区间后，指标卡显示同比（去年同期）和环比（紧邻的上一段）；
+- 钻取层级可配置（默认 `province,city`）。点到与当前层级同名字段的图会下钻；「跳转报表」把日期、大区和已钻取值带到报表预览；
+- 填报改为审核流：提交审核与 Excel 导入只生成待审核单据，通过后才 `PreparedStatement` 入库，驳回可改后再交；
+- 数据集可抽取为快照并刷新；快照查询不再打源库，日期与等值条件仍然生效，也可切回直连；
+- 设计器增加套打上/左边距（磅）和右/下偏移（毫米）。PDF 导出与定时套打按保存后的版式排版；补齐报表 Word 导出。
 
 ### v1.6（界面：去掉模块编号、重做配色与登录页）
 

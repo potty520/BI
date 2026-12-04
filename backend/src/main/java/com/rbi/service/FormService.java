@@ -215,12 +215,34 @@ public class FormService {
     public FormEntry review(Long entryId, String status, String remark) {
         FormEntry entry = entryMapper.selectById(entryId);
         if (entry == null) throw new BizException("填报记录不存在");
+        if (!"submitted".equals(entry.getStatus())) throw new BizException("只有待审核的单据可以审核");
         if (!"approved".equals(status) && !"rejected".equals(status)) throw new BizException("审核状态只能是通过或驳回");
+        if ("approved".equals(status)) {
+            List<Map<String, Object>> records = readPayload(entry.getPayloadJson());
+            if (records.isEmpty()) throw new BizException("单据没有可入库的数据");
+            submit(entry.getFormId(), records, "insert");
+        }
         entry.setStatus(status);
         entry.setReviewer(AuthContext.usernameOrSystem());
         entry.setRemark(remark);
         entryMapper.updateById(entry);
         return entry;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> readPayload(String json) {
+        try {
+            if (json == null || json.isBlank()) return new ArrayList<>();
+            Object parsed = om.readValue(json, List.class);
+            if (!(parsed instanceof List)) return new ArrayList<>();
+            List<Map<String, Object>> records = new ArrayList<>();
+            for (Object item : (List<?>) parsed) {
+                if (item instanceof Map) records.add((Map<String, Object>) item);
+            }
+            return records;
+        } catch (Exception e) {
+            throw new BizException("单据内容无法读取");
+        }
     }
 
     /** 把 Excel 首行当表头，按字段名或中文标签匹配后走原有校验入库。 */
@@ -266,8 +288,11 @@ public class FormService {
         } catch (Exception e) {
             throw new BizException("Excel 解析失败: " + e.getMessage());
         }
-        Map<String, Object> saved = submit(formId, records, "insert");
-        saveEntry(formId, "submitted", toJson(records), "Excel 导入");
+        FormEntry entry = saveEntry(formId, "submitted", toJson(records), "Excel 导入，待审核");
+        Map<String, Object> saved = new LinkedHashMap<>();
+        saved.put("success", true);
+        saved.put("entryId", entry.getId());
+        saved.put("message", "已提交审核 " + records.size() + " 行，通过后才会入库");
         return saved;
     }
 

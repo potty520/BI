@@ -23,6 +23,7 @@
         <template #default="{row}">
           <el-button link type="success" @click="preview(row)">预览数据</el-button>
           <el-button link @click="extract(row)">{{ row.type==='extract'?'直连':'抽取' }}</el-button>
+          <el-button v-if="row.type==='extract'" link @click="refreshExtract(row)">刷新快照</el-button>
           <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
           <el-button link type="danger" @click="del(row)">删除</el-button>
         </template>
@@ -331,9 +332,19 @@ async function save() {
   catch(e){} finally { saving.value=false }
 }
 async function extract(row){
-  if(row.type==='extract') await api.directDataset(row.id)
-  else await api.extractDataset(row.id)
-  ElMessage.success(row.type==='extract'?'已切回直连':'已抽取快照')
+  if(row.type==='extract'){
+    await api.directDataset(row.id)
+    ElMessage.success('已切回直连')
+  }else{
+    const res=await api.extractDataset(row.id)
+    const n=res.data&&res.data.rows!=null?res.data.rows:''
+    ElMessage.success('已抽取 '+n+' 行。之后查询走快照，日期和大区筛选仍然生效。要更新快照，先切回直连再抽取')
+  }
+  load()
+}
+async function refreshExtract(row){
+  const res=await api.extractDataset(row.id)
+  ElMessage.success('快照已更新，'+(res.data.rows||0)+' 行，'+(res.data.extractedAt||''))
   load()
 }
 async function del(row) {

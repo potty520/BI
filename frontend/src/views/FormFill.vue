@@ -12,7 +12,7 @@
       <el-tabs v-model="tab">
         <el-tab-pane label="填报录入" name="fill">
           <el-alert type="info" :closable="false" style="margin-bottom:14px">
-            在下方表格直接录入（可增删行），点击「提交入库」后服务端先做必填/类型/范围校验，再以事务方式批量写入业务表；任一行失败则整体回滚。
+            录入后点「提交审核」。审核人在「审批」里通过后，数据才会写入业务表；驳回后可以改完再交。
           </el-alert>
           <el-table :data="records" border size="small">
             <el-table-column type="index" label="#" width="50"/>
@@ -33,20 +33,22 @@
             <el-button @click="saveDraft"><el-icon><FolderChecked /></el-icon>暂存草稿</el-button>
             <el-button @click="pickExcel">导入 Excel</el-button>
             <input ref="excelFile" type="file" accept=".xlsx" hidden @change="onImport" />
-            <el-button type="primary" @click="submit" :loading="submitting"><el-icon><Upload /></el-icon>提交入库</el-button>
+            <el-button type="primary" @click="submitReview" :loading="submitting"><el-icon><Upload /></el-icon>提交审核</el-button>
             <span class="hint">已录入 {{ records.length }} 行</span>
           </div>
         </el-tab-pane>
         <el-tab-pane label="审批" name="flow">
           <el-table :data="entries" border size="small">
             <el-table-column prop="id" label="单号" width="80"/>
-            <el-table-column prop="status" label="状态" width="110"/>
+            <el-table-column label="状态" width="100"><template #default="{row}">{{ statusText(row.status) }}</template></el-table-column>
             <el-table-column prop="submitter" label="提交人" width="120"/>
-            <el-table-column prop="remark" label="备注" min-width="160"/>
-            <el-table-column label="操作" width="160">
+            <el-table-column prop="reviewer" label="审核人" width="120"/>
+            <el-table-column prop="remark" label="意见" min-width="160"/>
+            <el-table-column label="操作" width="220">
               <template #default="{row}">
-                <el-button link type="success" @click="review(row,'approved')">通过</el-button>
-                <el-button link type="danger" @click="review(row,'rejected')">驳回</el-button>
+                <el-button v-if="row.status==='submitted'" link type="success" @click="review(row,'approved')">通过并入库</el-button>
+                <el-button v-if="row.status==='submitted'" link type="danger" @click="review(row,'rejected')">驳回</el-button>
+                <el-button v-if="row.status==='draft'||row.status==='rejected'" link @click="editEntry(row)">改后再交</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -64,7 +66,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, FolderChecked, Upload } from '@element-plus/icons-vue'
 import { api } from '../api'
 
@@ -86,10 +88,18 @@ async function onImport(e){
   ElMessage.success(res.data.message || '已导入')
   loadTableData(); loadEntries()
 }
+function statusText(s){ return {draft:'草稿',submitted:'待审核',approved:'已入库',rejected:'已驳回'}[s]||s }
+function editEntry(row){
+  try{ const rows=JSON.parse(row.payloadJson||'[]'); records.value=rows.length?rows:[{}] }catch(e){ records.value=[{}] }
+  tab.value='fill'
+}
 async function review(row, status){
-  await api.reviewFormEntry(row.id,{status,remark:status==='approved'?'通过':'驳回'})
-  ElMessage.success(status==='approved'?'已通过':'已驳回')
+  const title=status==='approved'?'通过并入库':'驳回'
+  const { value } = await ElMessageBox.prompt(status==='approved'?'通过意见，确认后写入业务表':'驳回原因', title, { inputValue: status==='approved'?'通过':'请修改后重提' })
+  await api.reviewFormEntry(row.id,{status, remark:value})
+  ElMessage.success(status==='approved'?'已通过并入库':'已驳回')
   loadEntries()
+  if(status==='approved') loadTableData()
 }
 async function loadEntries(){ entries.value=(await api.formEntries(formId.value)).data || [] }
 async function loadForm(){
@@ -98,15 +108,15 @@ async function loadForm(){
   const draft=localStorage.getItem('rbi_form_draft')
   if(draft){ try{ const d=JSON.parse(draft); if(d.length) records.value=d }catch(e){} }
 }
-async function submit(){
+async function submitReview(){
+  if(!records.value.length){ ElMessage.warning('先录入一行'); return }
   submitting.value=true
   try{
-    const res=await api.submitForm(formId.value,records.value,'insert')
-    ElMessage.success(res.data.message)
+    await api.saveFormEntry(formId.value,{status:'submitted', payload:JSON.stringify(records.value), remark:'提交审核'})
+    ElMessage.success('已提交审核，通过后才会入库')
     localStorage.removeItem('rbi_form_draft')
     records.value=[{}]
-    await api.saveFormEntry(formId.value,{status:'submitted',payload:'[]',remark:'页面提交'})
-    loadTableData(); loadEntries()
+    loadEntries()
   }catch(e){}finally{submitting.value=false}
 }
 async function loadTableData(){

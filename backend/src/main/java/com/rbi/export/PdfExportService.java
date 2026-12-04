@@ -38,8 +38,10 @@ public class PdfExportService {
     public byte[] reportToPdf(Long reportId, Map<String, Object> params, String watermark) {
         ExpandEngine.Result result = reportService.render(reportId, params);
         List<List<Map<String, Object>>> matrix = result.toMatrix();
-
-        Document doc = new Document(PageSize.A4.rotate(), 24, 24, 28, 32);
+        com.rbi.engine.LayoutModel layout = reportService.layoutOf(reportId);
+        float left = Math.max(0f, layout.getMarginLeft() + mm(layout.getOffsetXmm()));
+        float top = Math.max(0f, layout.getMarginTop() + mm(layout.getOffsetYmm()));
+        Document doc = new Document(PageSize.A4.rotate(), left, 24, top, 32);
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PdfWriter writer = PdfWriter.getInstance(doc, out);
             if (watermark != null && !watermark.trim().isEmpty()) {
@@ -98,6 +100,10 @@ public class PdfExportService {
         } finally {
             if (doc.isOpen()) doc.close();
         }
+    }
+
+    private float mm(float millimeter) {
+        return millimeter * 72f / 25.4f;
     }
 
     private PdfPCell buildCell(Map<String, Object> cell, BaseFont bf, int rowspan, int colspan) {

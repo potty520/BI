@@ -174,14 +174,17 @@
               <el-form-item label="背景色"><el-color-picker v-model="style.bg" @change="markChange" /></el-form-item>
               <el-form-item label="文字色"><el-color-picker v-model="style.color" @change="markChange" /></el-form-item>
               <el-divider content-position="left">页面</el-divider>
-              <el-form-item label="上边距"><el-input-number v-model="page.marginTop" :min="12" :max="120" /></el-form-item>
-              <el-form-item label="左边距"><el-input-number v-model="page.marginLeft" :min="12" :max="120" /></el-form-item>
+              <el-form-item label="上边距(磅)"><el-input-number v-model="page.marginTop" :min="0" :max="200" /></el-form-item>
+              <el-form-item label="左边距(磅)"><el-input-number v-model="page.marginLeft" :min="0" :max="200" /></el-form-item>
+              <el-form-item label="右移(mm)"><el-input-number v-model="page.offsetXmm" :min="-40" :max="80" :step="0.5" /></el-form-item>
+              <el-form-item label="下移(mm)"><el-input-number v-model="page.offsetYmm" :min="-40" :max="80" :step="0.5" /></el-form-item>
               <el-form-item label="冻结行"><el-input-number v-model="page.freezeRows" :min="0" :max="8" /></el-form-item>
               <el-form-item label="工作表"><el-input v-model="sheetName" @change="rememberSheet" /></el-form-item>
             </el-form>
             <div class="expert-tip">
               <b>扩展机制（核心）</b>
               <p>父格决定子格的数据分组：父格「大区」纵向扩展出多行后，父格指向它的「省份」格会在每个大区分组内再次展开，实现逐层下钻；公式格在父格上下文中聚合求值。</p>
+              <p>套打对位：上边距、左边距单位是磅，右移和下移单位是毫米。导出 PDF 和定时套打都按保存后的这四项排版。0 磅表示贴边。</p>
             </div>
           </div>
           <el-empty v-else description="点击网格中的单元格进行配置" :image-size="60" />
@@ -274,7 +277,7 @@ const funcs = [
   {n:'CONCAT',t:'CONCAT(A1,"-",B1)',d:'拼接'},{n:'ROUND',t:'ROUND(AVG(amount),2)',d:'四舍五入'},
   {n:'LEFT',t:'LEFT(A1,2)',d:'左截取'},{n:'TODAY',t:'TODAY()',d:'今天'},{n:'GROWTH',t:'GROWTH(20,10)',d:'插件示例'}
 ]
-const page = ref({ marginTop: 36, marginLeft: 36, freezeRows: 1, headerRows: 2, pageSize: 20, footerText: '' })
+const page = ref({ marginTop: 36, marginLeft: 36, offsetXmm: 0, offsetYmm: 0, freezeRows: 1, headerRows: 2, pageSize: 20, footerText: '' })
 const sheetName = ref('Sheet1')
 const sheets = ref([])
 const painter = ref(null)
@@ -441,8 +444,10 @@ async function loadReport(id){
   reportName.value=r.name; datasetId.value=r.datasetId
   await loadFields()
   const layout=JSON.parse(r.layoutJson||'{"cells":[]}')
-  page.value.marginTop=layout.marginTop||36
-  page.value.marginLeft=layout.marginLeft||36
+  page.value.marginTop=layout.marginTop==null?36:layout.marginTop
+  page.value.marginLeft=layout.marginLeft==null?36:layout.marginLeft
+  page.value.offsetXmm=layout.offsetXmm||0
+  page.value.offsetYmm=layout.offsetYmm||0
   page.value.freezeRows=layout.freezeRows||0
   sheets.value=Array.isArray(layout.sheets)?layout.sheets:[]
   sheetName.value=sheets.value[0]?.name||'Sheet1'

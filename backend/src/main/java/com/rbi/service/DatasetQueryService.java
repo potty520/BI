@@ -105,7 +105,8 @@ public class DatasetQueryService {
         if ("sql".equalsIgnoreCase(type)) return runSql(ds, p);
         if ("api".equalsIgnoreCase(type)) return runApi(ds, p);
         if ("model".equalsIgnoreCase(type)) return runModel(ds, p);
-        if ("file".equalsIgnoreCase(type) || "extract".equalsIgnoreCase(type)) return runConfigData(ds);
+        if ("file".equalsIgnoreCase(type)) return runConfigData(ds);
+        if ("extract".equalsIgnoreCase(type)) return applyViewFilters(runConfigData(ds), p);
         return runConfigData(ds);
     }
 
@@ -313,17 +314,27 @@ public class DatasetQueryService {
         return out;
     }
 
-    /** 把当前查询结果固化成抽取快照，之后查询不再打源库。 */
-    public Dataset extract(Long datasetId) {
+    /** 把当前查询结果固化成抽取快照。已抽取的数据集再次抽取会回源刷新。之后查询不再打源库。 */
+    public Map<String, Object> extract(Long datasetId) {
         Dataset ds = datasetMapper.selectById(datasetId);
         if (ds == null) throw new BizException("数据集不存在");
         Map<String, Object> existing = readConfig(ds);
         String original = existing.get("originalType") == null
                 ? ("extract".equalsIgnoreCase(ds.getType()) ? "sql" : (ds.getType() == null ? "sql" : ds.getType()))
                 : String.valueOf(existing.get("originalType"));
-        List<Map<String, Object>> rows = "extract".equalsIgnoreCase(ds.getType()) ? runConfigData(ds) : query(ds, new HashMap<>());
+        String previousType = ds.getType();
+        clearCache(datasetId);
+        ds.setType(original);
+        List<Map<String, Object>> rows;
+        try {
+            rows = query(ds, new HashMap<>());
+        } finally {
+            ds.setType(previousType);
+        }
+        String at = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         Map<String, Object> cfg = new LinkedHashMap<>();
         cfg.put("originalType", original);
+        cfg.put("extractedAt", at);
         cfg.put("data", rows);
         try {
             ds.setConfigJson(om.writeValueAsString(cfg));
@@ -333,7 +344,56 @@ public class DatasetQueryService {
         ds.setType("extract");
         datasetMapper.updateById(ds);
         clearCache(datasetId);
-        return ds;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", ds.getId());
+        out.put("type", "extract");
+        out.put("rows", rows.size());
+        out.put("extractedAt", at);
+        return out;
+    }
+
+    /** 快照和报表共用：按日期、以及参数里能对上列名的等值条件收窄行。 */
+    public List<Map<String, Object>> applyViewFilters(List<Map<String, Object>> rows, Map<String, Object> params) {
+        if (rows == null || rows.isEmpty() || params == null || params.isEmpty()) return rows == null ? new ArrayList<>() : rows;
+        String start = dateText(params.get("startDate"));
+        String end = dateText(params.get("endDate"));
+        List<String> keys = new ArrayList<>();
+        for (String key : params.keySet()) {
+            if (key == null || "startDate".equals(key) || "endDate".equals(key) || key.endsWith("_filter")) continue;
+            if (!key.matches("[A-Za-z_][A-Za-z0-9_]*")) continue;
+            Object value = params.get(key);
+            if (value == null || String.valueOf(value).isBlank()) continue;
+            if (rows.get(0).containsKey(key)) keys.add(key);
+        }
+        if (start == null && end == null && keys.isEmpty()) return rows;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (!inOrderDate(row, start, end)) continue;
+            boolean ok = true;
+            for (String key : keys) {
+                if (!String.valueOf(params.get(key)).equals(String.valueOf(row.get(key)))) { ok = false; break; }
+            }
+            if (ok) out.add(row);
+        }
+        return out;
+    }
+
+    private String dateText(Object raw) {
+        if (raw == null) return null;
+        String v = String.valueOf(raw).trim();
+        return v.matches("\\d{4}-\\d{2}-\\d{2}") ? v : null;
+    }
+
+    private boolean inOrderDate(Map<String, Object> row, String start, String end) {
+        if (start == null && end == null) return true;
+        Object raw = row.get("order_date");
+        if (raw == null) return true;
+        String d = String.valueOf(raw);
+        if (d.length() >= 10) d = d.substring(0, 10);
+        if (!d.matches("\\d{4}-\\d{2}-\\d{2}")) return true;
+        if (start != null && d.compareTo(start) < 0) return false;
+        if (end != null && d.compareTo(end) > 0) return false;
+        return true;
     }
 
     public Dataset direct(Long datasetId) {

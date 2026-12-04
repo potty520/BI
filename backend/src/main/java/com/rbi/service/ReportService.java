@@ -37,6 +37,7 @@ public class ReportService {
         LayoutModel layout = parseLayout(r.getLayoutJson());
         List<Map<String,Object>> data = r.getDatasetId()==null
                 ? new ArrayList<>() : datasetQuery.queryById(r.getDatasetId(), params);
+        data = datasetQuery.applyViewFilters(data, params);
         return new ExpandEngine().expand(layout, data, extraDatasets(layout, params, r.getDatasetId()));
     }
 
@@ -49,6 +50,7 @@ public class ReportService {
             Map<String,Object> params = body.get("params") instanceof Map
                     ? (Map<String,Object>) body.get("params") : new HashMap<>();
             List<Map<String,Object>> data = dsId==null ? new ArrayList<>() : datasetQuery.queryById(dsId, params);
+            data = datasetQuery.applyViewFilters(data, params);
             return new ExpandEngine().expand(layout, data, extraDatasets(layout, params, dsId));
         } catch (BizException e) { throw e;
         } catch (Exception e) { throw new BizException("预览失败: " + e.getMessage()); }
@@ -117,6 +119,13 @@ public class ReportService {
             extras.put(id, datasetQuery.queryById(id, params));
         }
         return extras;
+    }
+
+    public LayoutModel layoutOf(Long reportId) {
+        Report r = reportMapper.selectById(reportId);
+        if (r == null) throw new BizException("报表不存在: " + reportId);
+        permissionService.assertCanView("report", reportId);
+        return parseLayout(r.getLayoutJson());
     }
 
     private LayoutModel parseLayout(String json) {
