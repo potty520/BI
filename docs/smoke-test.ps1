@@ -138,6 +138,11 @@ $csv = Invoke-Api -Path '/api/datasets/1/export.csv' -Token $viewerToken
 Assert-Equal "数据集导出 CSV" 200 $csv.Status
 
 Write-Host "`n=== 9. 审计日志 ===" -ForegroundColor Cyan
+# 非法策略在保存前被拒绝，真实审计切面会记录包含策略名的错误详情。
+$marker = "审计📊-$([Guid]::NewGuid().ToString('N'))"
+$probe = Invoke-Api -Method POST -Path '/api/admin/column-policies' -Token $adminToken -Body @{
+    roleId = 1; datasetId = 1; columnName = 'amount'; policy = $marker
+}
 $logs = Invoke-Api -Path '/api/admin/logs' -Token $adminToken
 Assert-Equal "查询操作日志" 200 $logs.Status
 $logRows = @()
@@ -146,6 +151,11 @@ if ($null -ne $logData) { $logRows = @($logData) }
 Assert-True "写操作已落审计日志" ($logRows.Count -gt 0) ("条数: $($logRows.Count)")
 Assert-True "日志含操作人" ([bool]($logRows[0].username))
 Assert-True "日志含结果状态" ([bool]($logRows[0].status))
+$matching = @($logRows | Where-Object {
+    $_.operation -ceq 'POST /api/admin/column-policies' -and $_.status -ceq 'FAIL' -and
+    [string]::Equals($_.detail, "错误: 不支持的脱敏策略: $marker", [StringComparison]::Ordinal)
+})
+Assert-True "中文及 emoji 审计详情原样落库" ($probe.Status -eq 400 -and $matching.Count -eq 1)
 
 Write-Host "`n=== 10. 调度执行 ===" -ForegroundColor Cyan
 $manual = Invoke-Api -Method POST -Path '/api/admin/schedules/1/run' -Token $adminToken

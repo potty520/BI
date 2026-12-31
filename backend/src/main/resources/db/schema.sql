@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS rbi_user (
   pwd_updated_at TIMESTAMP,            -- 最近一次改密时间（密码过期判定）
   pwd_expire_days INT,                 -- 该用户的密码有效期（天），空则用全局配置
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 登录会话（支持单设备踢出）
 CREATE TABLE IF NOT EXISTS rbi_user_session (
@@ -32,24 +32,24 @@ CREATE TABLE IF NOT EXISTS rbi_user_session (
   last_seen TIMESTAMP,
   expire_at TIMESTAMP,
   revoked INT DEFAULT 0
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_role (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   role_code VARCHAR(64) NOT NULL UNIQUE,
   role_name VARCHAR(64) NOT NULL,
   remark VARCHAR(256)
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_user_role (
   user_id BIGINT NOT NULL,
   role_id BIGINT NOT NULL,
   PRIMARY KEY (user_id, role_id)
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_dept (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(64) NOT NULL,
   parent_id BIGINT DEFAULT 0,
   sort_no INT DEFAULT 0
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M09 目录 / 权限 / 调度 / 日志
 CREATE TABLE IF NOT EXISTS rbi_directory (
@@ -59,14 +59,14 @@ CREATE TABLE IF NOT EXISTS rbi_directory (
   type VARCHAR(32) DEFAULT 'folder',   -- folder / report / dashboard
   ref_id BIGINT,
   sort_no INT DEFAULT 0
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_permission (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   role_id BIGINT NOT NULL,
   resource_type VARCHAR(32) NOT NULL,  -- directory / report
   resource_id BIGINT NOT NULL,
   perm VARCHAR(32) NOT NULL            -- view / edit / export
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- 行级数据权限：某角色在某数据集上可见的列值集合
 CREATE TABLE IF NOT EXISTS rbi_data_scope (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS rbi_data_scope (
   scope_type VARCHAR(16) DEFAULT 'values',  -- values：列值白名单；expr：受限表达式
   filter_expr VARCHAR(512),                 -- expr 模式的过滤条件（如 amount < 10000）
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- 列级权限与脱敏：hidden / mask_phone / mask_idcard / mask_name / mask_email / mask_all
 CREATE TABLE IF NOT EXISTS rbi_column_policy (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS rbi_column_policy (
   column_name VARCHAR(64) NOT NULL,
   policy VARCHAR(32) NOT NULL,
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- 找回密码令牌（一次性、带过期）
 CREATE TABLE IF NOT EXISTS rbi_reset_token (
   token VARCHAR(64) PRIMARY KEY,
@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS rbi_reset_token (
   expire_at TIMESTAMP NOT NULL,
   used INT DEFAULT 0,
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_schedule (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(128),
@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS rbi_schedule (
   ftp_user VARCHAR(64),
   ftp_password VARCHAR(128),
   ftp_path VARCHAR(256)
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_op_log (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   username VARCHAR(64),
@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS rbi_op_log (
   duration_ms BIGINT,
   detail VARCHAR(1024),                -- 参数摘要（已脱敏）
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M01 数据源
 CREATE TABLE IF NOT EXISTS rbi_datasource (
@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS rbi_datasource (
   api_config TEXT,
   remark VARCHAR(256),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M02 数据集
 CREATE TABLE IF NOT EXISTS rbi_dataset (
@@ -154,7 +154,7 @@ CREATE TABLE IF NOT EXISTS rbi_dataset (
   params_json TEXT,                    -- 数据集参数定义 M02-03
   cache_seconds INT DEFAULT 0,         -- 缓存过期时间 M02-04
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M03 报表模板 + 版本
 CREATE TABLE IF NOT EXISTS rbi_report (
@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS rbi_report (
   create_by VARCHAR(64),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_report_version (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   report_id BIGINT NOT NULL,
@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS rbi_report_version (
   remark VARCHAR(256),
   create_by VARCHAR(64),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M04 参数控件定义（可复用）
 CREATE TABLE IF NOT EXISTS rbi_param (
@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS rbi_param (
   default_value VARCHAR(256),
   linked_param VARCHAR(64),            -- 联动依赖参数编码 M04-03
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M05 图表 / 仪表板
 CREATE TABLE IF NOT EXISTS rbi_chart (
@@ -201,14 +201,14 @@ CREATE TABLE IF NOT EXISTS rbi_chart (
   config_json TEXT,                    -- 维度/度量/样式/联动配置
   dashboard_id BIGINT,
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_dashboard (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(128),
   layout_json TEXT,                    -- 自由拖拽布局 M05-05
   background VARCHAR(256),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M06 填报
 CREATE TABLE IF NOT EXISTS rbi_form (
@@ -218,7 +218,7 @@ CREATE TABLE IF NOT EXISTS rbi_form (
   fields_json TEXT,                    -- 字段映射/校验规则 M06-01/02
   dataset_id BIGINT,
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M07 自助分析配置
 CREATE TABLE IF NOT EXISTS rbi_analysis (
@@ -227,7 +227,7 @@ CREATE TABLE IF NOT EXISTS rbi_analysis (
   dataset_id BIGINT,
   config_json TEXT,                    -- 行/列/值/聚合/过滤/排序/快速计算
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- M08 指标管理
 CREATE TABLE IF NOT EXISTS rbi_metric (
@@ -241,7 +241,7 @@ CREATE TABLE IF NOT EXISTS rbi_metric (
   caliber VARCHAR(512),                -- 口径说明
   lineage_json TEXT,                   -- 血缘 M08-03
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS rbi_form_entry (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -252,20 +252,20 @@ CREATE TABLE IF NOT EXISTS rbi_form_entry (
   reviewer VARCHAR(64),
   remark VARCHAR(256),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_notice (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   title VARCHAR(128),
   content VARCHAR(1024),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_todo (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   user_id BIGINT,
   title VARCHAR(256),
   status VARCHAR(16),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_favorite (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   user_id BIGINT,
@@ -273,10 +273,10 @@ CREATE TABLE IF NOT EXISTS rbi_favorite (
   resource_id BIGINT,
   name VARCHAR(128),
   create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS rbi_plugin (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(64) NOT NULL,
   body VARCHAR(512),
   enabled INT DEFAULT 1
-);
+) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

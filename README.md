@@ -115,8 +115,8 @@ java -Dfile.encoding=UTF-8 -jar target/report-bi-platform-1.0.0.jar --server.por
 
 | 环境变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `RBI_DB_URL` / `RBI_DB_USER` / `RBI_DB_PWD` | 后台元数据库（报表/用户/权限等） | `jdbc:mysql://127.0.0.1:3306/rbi_platform` |
-| `RBI_TEST_URL` / `RBI_TEST_USER` / `RBI_TEST_PWD` | 测试业务库（`demo_sales` 演示数据） | `jdbc:mysql://127.0.0.1:3306/rbi_testdb` |
+| `RBI_DB_URL` / `RBI_DB_USER` / `RBI_DB_PWD` | 后台元数据库（报表/用户/权限等） | `jdbc:mysql://127.0.0.1:3306/rbi_platform?characterEncoding=UTF-8` |
+| `RBI_TEST_URL` / `RBI_TEST_USER` / `RBI_TEST_PWD` | 测试业务库（`demo_sales` 演示数据） | `jdbc:mysql://127.0.0.1:3306/rbi_testdb?characterEncoding=UTF-8` |
 
 初始化脚本：`backend/src/main/resources/db/` 下的 `schema.sql`+`data.sql`（后台库）、`testdb_schema.sql`+`testdb_data.sql`（测试库）。
 
@@ -128,8 +128,10 @@ java -Dfile.encoding=UTF-8 -jar target/report-bi-platform-1.0.0.jar --server.por
 # 服务器需 JDK 8+ 与 MySQL 8
 mkdir -p /opt/rbi/logs
 # 上传 jar 后写 /opt/rbi/rbi.env（权限 600）：
-#   RBI_DB_URL=...  RBI_DB_USER=...  RBI_DB_PWD=...
-#   RBI_TEST_URL=... RBI_TEST_USER=... RBI_TEST_PWD=...
+#   RBI_DB_URL='jdbc:mysql://127.0.0.1:3306/rbi_platform?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai'
+#   RBI_DB_USER=...  RBI_DB_PWD=...
+#   RBI_TEST_URL='jdbc:mysql://127.0.0.1:3306/rbi_testdb?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai'
+#   RBI_TEST_USER=...  RBI_TEST_PWD=...
 #   SPRING_SQL_INIT_MODE=never
 # 再配置 systemd 服务 ExecStart=/usr/bin/java -jar /opt/rbi/report-bi-platform-1.0.0.jar --server.port=8099
 ```
