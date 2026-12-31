@@ -56,14 +56,21 @@ class SqlSafeBuilderTest {
     }
 
     @Test
-    @Disabled("非法数值被替换为 0")
     void invalidNumberRejected() {
         assertThrows(IllegalArgumentException.class, () -> build(Param.num("abc")));
     }
 
     @Test
-    @Disabled("无效日期被当作普通文本")
     void invalidDateRejected() {
         assertThrows(IllegalArgumentException.class, () -> build(new Param("2025-02-30","date")));
+    }
+
+    @Test
+    void emptyTypedParametersRemainEmptyLiterals() {
+        for (String type : new String[]{"number", "date"}) {
+            assertEquals("SELECT ''", build(new Param(null,type)));
+            assertEquals("SELECT ''", build(new Param("  ",type)));
+            assertEquals("SELECT ''", build(new Param("",type)));
+        }
     }
 }

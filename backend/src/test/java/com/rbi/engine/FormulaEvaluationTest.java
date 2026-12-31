@@ -2,7 +2,6 @@ package com.rbi.engine;
 
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -44,27 +43,33 @@ class FormulaEvaluationTest {
     }
 
     @Test
-    @Disabled("空集 COUNT 返回 1")
     void emptyCount() {
         assertEquals(0,number("COUNT(amount)",new FormulaEngine.Context()));
     }
 
     @Test
-    @Disabled("未知函数返回首个参数")
     void unknownFunction() {
         assertFormulaError("UNKNOWN(7)");
     }
 
     @Test
-    @Disabled("缺失右括号仍返回计算结果")
     void missingParenthesis() {
         assertFormulaError("(2+3");
     }
 
     @Test
-    @Disabled("除零返回 0")
     void divisionByZero() {
         assertFormulaError("1/0");
+    }
+
+    @Test
+    void extraParenthesis() {
+        assertFormulaError("2+3)");
+    }
+
+    @Test
+    void countRetainsScalarAndCellArguments() {
+        assertEquals(2,number("COUNT(amount,0,A1)",new FormulaEngine.Context().cell("A1",4)));
     }
 
     private void assertFormulaError(String expression) {

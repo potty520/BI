@@ -36,7 +36,10 @@ public class FormulaEngine {
         if (depth > 8) return "";
         DEPTH.set(depth + 1);
         try {
-            return new Parser(expr.trim(), ctx).parseExpression();
+            return new Parser(expr.trim(), ctx).parseFormula();
+        } catch (FormulaError error) {
+            if (depth != 0) throw error;
+            return error.getMessage();
         } finally {
             if (depth == 0) DEPTH.remove();
             else DEPTH.set(depth);
@@ -62,12 +65,29 @@ public class FormulaEngine {
     }
 
     // ---------------- 递归下降解析器 ----------------
+    private static class FormulaError extends IllegalArgumentException {
+        FormulaError(String message) { super(message); }
+    }
+
     private static class Parser {
         private final String src;
         private final Context ctx;
         private int pos = 0;
 
         Parser(String src, Context ctx) { this.src = src; this.ctx = ctx; }
+
+        Object parseFormula() {
+            Object value = parseExpression();
+            skipWs();
+            if (peek(")")) throw new FormulaError("#ERROR! 多余的右括号");
+            return value;
+        }
+
+        private void closeParenthesis() {
+            skipWs();
+            if (!peek(")")) throw new FormulaError("#ERROR! 缺少右括号");
+            next();
+        }
 
         Object parseExpression() {
             Object left = parseCompare();
@@ -112,7 +132,10 @@ public class FormulaEngine {
                 String op = next();
                 double r = num(parseFactor());
                 if ("*".equals(op)) left = num(left) * r;
-                else if ("/".equals(op)) left = r == 0 ? 0 : num(left) / r;
+                else if ("/".equals(op)) {
+                    if (r == 0) throw new FormulaError("#DIV/0!");
+                    left = num(left) / r;
+                }
                 else left = num(left) % r;
             }
             return left;
@@ -124,9 +147,10 @@ public class FormulaEngine {
                 next();
                 Object v = parseExpression();
                 skipWs();
-                if (peek(")")) next();
+                closeParenthesis();
                 return v;
             }
+            if (peek(")")) throw new FormulaError("#ERROR! 意外的右括号");
             if (peek("-")) { next(); return -num(parseFactor()); }
             if (peek("+")) { next(); return parseFactor(); }
             if (peek("\"")) {
@@ -154,12 +178,27 @@ public class FormulaEngine {
                 List<Object> args = new ArrayList<>();
                 skipWs();
                 if (!peek(")")) {
-                    do { args.add(parseExpression()); skipWs(); } while (peek(",") && (next()!=null));
+                    do {
+                        int argumentStart = pos;
+                        Object value = parseExpression();
+                        if ("COUNT".equalsIgnoreCase(token) && ctx.rows.isEmpty()
+                                && isFieldReference(src.substring(argumentStart, pos).trim())) {
+                            value = Collections.emptyList();
+                        }
+                        args.add(value);
+                        skipWs();
+                    } while (peek(",") && (next()!=null));
                 }
-                if (peek(")")) next();
+                closeParenthesis();
                 return callFunction(token, args);
             }
             return resolveToken(token);
+        }
+
+        private boolean isFieldReference(String token) {
+            if (!token.matches("[\\p{L}_][\\p{L}\\p{N}_.]*") || token.matches("(?i)[A-Z]+[0-9]+")
+                    || "TRUE".equalsIgnoreCase(token) || "FALSE".equalsIgnoreCase(token)) return false;
+            return !token.equals("NaN") && !token.equals("Infinity");
         }
 
         private Object callFunction(String name, List<Object> args) {
@@ -235,7 +274,7 @@ public class FormulaEngine {
                         for (int i = 0; i < args.size(); i++) expr = expr.replace("$" + (i + 1), formulaLiteral(args.get(i)));
                         return FormulaEngine.eval(expr, ctx);
                     }
-                    return args.isEmpty() ? "" : args.get(0);
+                    throw new FormulaError("#NAME? 未知函数 " + name);
             }
         }
 

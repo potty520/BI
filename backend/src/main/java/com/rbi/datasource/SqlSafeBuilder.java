@@ -1,5 +1,7 @@
 package com.rbi.datasource;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -8,7 +10,7 @@ import java.util.regex.Pattern;
  * 安全 SQL 参数替换器 (M02-01 / M04)
  * 数据集 SQL 支持 ${param} 占位符，替换时对参数值做类型识别与转义，
  * 严禁将用户输入直接拼接为可执行 SQL 片段。
- *  - 数值型参数：仅允许数字，否则置空
+ *  - 数值型参数：仅允许合法数值
  *  - 字符串：单引号转义，并包裹为字面量
  *  - IN 多选：拆分为多个字面量
  *  - 特殊：${date_filter} 等"片段型"占位符由白名单模板生成，不接受任意输入
@@ -45,7 +47,7 @@ public class SqlSafeBuilder {
                 replacement = fragmentWhitelist.get(key);
             } else {
                 Param p = params == null ? null : params.get(key);
-                replacement = escape(p);
+                replacement = escape(key, p);
             }
             m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
@@ -60,12 +62,22 @@ public class SqlSafeBuilder {
         return "'" + v.replace("\\", "\\\\").replace("'", "''") + "'";
     }
 
-    private static String escape(Param p) {
+    private static String escape(String key, Param p) {
         if (p == null || p.value == null || p.value.trim().isEmpty()) return "''";
         String v = p.value.trim();
         switch (p.type == null ? "value" : p.type) {
             case "number":
-                return v.matches("-?\\d+(\\.\\d+)?") ? v : "0";
+                if (!v.matches("-?\\d+(\\.\\d+)?")) {
+                    throw new IllegalArgumentException("非法数值参数: " + key);
+                }
+                return v;
+            case "date":
+                try {
+                    LocalDate.parse(v);
+                } catch (DateTimeParseException e) {
+                    throw new IllegalArgumentException("非法日期参数: " + key, e);
+                }
+                return literal(v);
             case "in":
                 String[] arr = v.split(",");
                 List<String> lit = new ArrayList<>();
