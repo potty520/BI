@@ -13,7 +13,7 @@
 
     <groupId>com.rbi</groupId>
     <artifactId>report-bi-platform</artifactId>
-    <version>1.0.0</version>
+    <version>1.2.0</version>
     <name>report-bi-platform</name>
     <description>自研报表与BI平台 - 企业级报表与自助分析</description>
 
